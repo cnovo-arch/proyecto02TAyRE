@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><!--Created with JFLAP 7.1.--><structure>
+	<type>fa</type>
+	<automaton>
+		<!--The list of states.-->
+		<state id="0" name="I0">
+			<x>229.6</x>
+			<y>346.2</y>
+			<label>LIBRE / LEDs OFF</label>
+			<initial/>
+			<final/>
+		</state>
+		<state id="1" name="I1">
+			<x>477.0</x>
+			<y>346.2</y>
+			<label>MIDIENDO / LED azul 1</label>
+		</state>
+		<state id="2" name="I2">
+			<x>769.9</x>
+			<y>192.0</y>
+			<label>SIN_METAL / LED verde 1</label>
+		</state>
+		<state id="3" name="I3">
+			<x>769.9</x>
+			<y>486.5</y>
+			<label>CON_METAL / LED rojo 1 + pitido</label>
+		</state>
+		<!--The list of transitions.-->
+		<transition>
+			<from>0</from>
+			<to>1</to>
+			<read>q</read>
+		</transition>
+		<transition>
+			<from>1</from>
+			<to>2</to>
+			<read>y</read>
+		</transition>
+		<transition>
+			<from>1</from>
+			<to>3</to>
+			<read>z</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>0</to>
+			<read>r</read>
+		</transition>
+		<transition>
+			<from>3</from>
+			<to>0</to>
+			<read>r</read>
+		</transition>
+		<transition>
+			<from>0</from>
+			<to>0</to>
+			<read>s</read>
+		</transition>
+		<transition>
+			<from>1</from>
+			<to>0</to>
+			<read>s</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>0</to>
+			<read>s</read>
+		</transition>
+		<transition>
+			<from>3</from>
+			<to>0</to>
+			<read>s</read>
+		</transition>
+	</automaton>
+</structure>

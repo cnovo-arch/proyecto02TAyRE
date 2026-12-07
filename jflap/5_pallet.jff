@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><!--Created with JFLAP 7.1.--><structure>
+	<type>fa</type>
+	<automaton>
+		<!--The list of states.-->
+		<state id="0" name="P0">
+			<x>203.1</x>
+			<y>320.9</y>
+			<label>VACIO</label>
+			<initial/>
+			<final/>
+		</state>
+		<state id="1" name="P1">
+			<x>379.5</x>
+			<y>236.2</y>
+			<label>UNO</label>
+		</state>
+		<state id="2" name="P2">
+			<x>541.6</x>
+			<y>202.9</y>
+			<label>DOS</label>
+		</state>
+		<state id="3" name="P3">
+			<x>756.7</x>
+			<y>195.9</y>
+			<label>EVACUANDO / cinta ON; baliza PALLET</label>
+		</state>
+		<state id="4" name="P4">
+			<x>1078.9</x>
+			<y>320.9</y>
+			<label>SIN_PALLET / cinta OFF; baliza PALLET + pitido</label>
+		</state>
+		<!--The list of transitions.-->
+		<transition>
+			<from>0</from>
+			<to>1</to>
+			<read>t</read>
+		</transition>
+		<transition>
+			<from>1</from>
+			<to>2</to>
+			<read>t</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>3</to>
+			<read>t</read>
+		</transition>
+		<transition>
+			<from>3</from>
+			<to>4</to>
+			<read>w</read>
+		</transition>
+		<transition>
+			<from>4</from>
+			<to>0</to>
+			<read>c</read>
+		</transition>
+	</automaton>
+</structure>

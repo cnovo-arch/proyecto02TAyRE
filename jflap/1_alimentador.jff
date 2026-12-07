@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><!--Created with JFLAP 7.1.--><structure>
+	<type>fa</type>
+	<automaton>
+		<!--The list of states.-->
+		<state id="0" name="A0">
+			<x>310.2</x>
+			<y>178.3</y>
+			<label>VACIA</label>
+			<initial/>
+			<final/>
+		</state>
+		<state id="1" name="A1">
+			<x>525.2</x>
+			<y>178.3</y>
+			<label>CON_PIEZA</label>
+		</state>
+		<!--The list of transitions.-->
+		<transition>
+			<from>0</from>
+			<to>1</to>
+			<read>d</read>
+		</transition>
+		<transition>
+			<from>1</from>
+			<to>0</to>
+			<read>p</read>
+		</transition>
+	</automaton>
+</structure>
