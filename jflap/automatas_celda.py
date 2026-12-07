@@ -20,7 +20,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 
 import sys
 sys.path.insert(0, os.path.dirname(AQUI))
-from modelos import EVENTOS, AUTOMATAS, SALIDAS_COORDINADOR   # noqa: E402  (única fuente de verdad)
+from modelos import EVENTOS, AUTOMATAS, SALIDAS_COORDINADOR, ORDEN_SACAR, ORDEN_CARGAR   # noqa: E402  (única fuente de verdad)
 
 
 # =============================================================================
@@ -113,10 +113,13 @@ def ejecutar_celda(calidades, con_fallo=False):
     """
     --------------------------------------------------------------------------
     Rutina   : ejecutar_celda
-    Propósito: Juega una ejecución de la celda (layout v2): cada evento se
-               aplica a todos los autómatas que lo tienen en su alfabeto
-               (sincronización) y se exige que esté definido en todos ellos.
-               Las órdenes del coordinador se emiten al entrar en cada estado.
+    Propósito: Juega una ejecución de la celda (v3, inspección en paralelo):
+               cada evento se aplica a todos los autómatas que lo tienen en
+               su alfabeto (sincronización) y se exige que esté definido en
+               todos ellos. Las órdenes del robot se eligen con la misma
+               política que supervisor.py (primero sacar el resultado más
+               antiguo, después cargar INSP1 y luego INSP2). Una medida
+               termina cuando el robot no tiene nada que hacer.
                calidades: lista de 'OK', 'METAL' o 'CALIDAD' por pieza.
     Salidas  : traza global (str) y estado final de cada autómata.
     --------------------------------------------------------------------------
@@ -125,7 +128,9 @@ def ejecutar_celda(calidades, con_fallo=False):
     f = {A["clave"]: delta(A) for A in AUTOMATAS}
     alf = {A["clave"]: set(alfabeto(A)) for A in AUTOMATAS}
     traza = []
-    C, Pk = "7_coordinador", "5_pallet"
+    C, Pk, Al = "7_coordinador", "5_pallet", "1_alimentador"
+    PUESTO = {"m": ("1", "q"), "n": ("2", "a")}
+    RESULTADO = {"1": ("y", "z"), "2": ("k", "v")}
 
     def ev(e):
         for k in est:
@@ -139,39 +144,54 @@ def ejecutar_celda(calidades, con_fallo=False):
             for o in SALIDAS_COORDINADOR.get(est[C], ""):
                 ev(o)
 
+    def habilitado(e):
+        return all((est[k], e) in f[k] for k in est if e in alf[k])
+
+    def politica():
+        for k in resultados:
+            e = ORDEN_SACAR[k]["VALIDA" if puesto[k] == "OK" else "RECHAZO"]
+            if habilitado(e):
+                return e
+        for e in ORDEN_CARGAR:
+            if habilitado(e):
+                return e
+        return None
+
+    pendientes, puesto, midiendo, resultados, en_plat = list(calidades), {}, [], [], None
     ev("s")
     if con_fallo:                          # el robot falla al calibrar y se rearma
         ev("e")
         ev("s")
     ev("o")
-    for cal in calidades:
-        ev("d")                            # el operador pone una pieza
-        ev("h")
-        ev("p")
-        ev("q")                            # INSP1 empieza a medir (>= 7 s)
-        if cal == "METAL":
-            ev("z")
-            ev("r")
-            ev("u")
-            continue
-        ev("y")
-        ev("r")
-        ev("a")                            # INSP2 empieza el control de calidad
-        if cal == "CALIDAD":
-            ev("v")
-            ev("g")
-            ev("u")
-            continue
-        ev("k")
-        if est[Pk] not in ("P0", "P1", "P2"):
-            ev("c")                        # el operador pone un pallet vacío
-        ev("l")
-        ev("g")
-        ev("t")
-        if est[Pk] == "P3":
-            ev("w")                        # la cinta saca el pallet lleno (12 s)
-    if est[Pk] == "P4":
-        ev("c")
+    while True:
+        if est[Al] == "A0" and pendientes:
+            ev("d")                        # el operador pone una pieza en la plataforma
+            en_plat = pendientes.pop(0)
+        o = politica()
+        if o in PUESTO:
+            k, dejada = PUESTO[o]
+            ev(o)
+            ev("p")
+            ev(dejada)                     # el puesto empieza a medir (>= 7 s)
+            puesto[k] = en_plat
+            midiendo.append(k)
+        elif o:
+            k = "1" if o in "jb" else "2"
+            ev(o)
+            resultados.remove(k)
+            if o in "jg":
+                ev("t")
+                if est[Pk] == "P3":
+                    ev("w")                # la cinta saca el pallet lleno (12 s)
+                    ev("c")                # el operador pone un pallet vacío
+            else:
+                ev("u")
+        elif midiendo:                     # el robot no tiene nada que hacer: acaba una medida
+            k = midiendo.pop(0)
+            ev(RESULTADO[k][0] if puesto[k] == "OK" else RESULTADO[k][1])
+            resultados.append(k)
+        else:
+            break
     ev("x")
     return "".join(traza), est
 
@@ -267,7 +287,7 @@ if __name__ == "__main__":
         print("%-14s |X|=%2d |E|=%2d |f|=%2d  completo=%s  no_alc=%s  bloq=%s  equiv(FA)=%s  equiv(Moore)=%s"
               % (A["clave"], r["n_x"], r["n_e"], r["n_f"], r["completo"], r["no_alcanzables"],
                  r["bloqueantes"], r["equiv_fa"], r["equiv_moore"]))
-    calidades = ["OK", "METAL", "OK", "CALIDAD", "OK", "OK", "OK", "OK"]
+    calidades = ["OK", "OK", "METAL", "OK", "CALIDAD", "OK", "OK", "OK"]
     traza, final = ejecutar_celda(calidades)
     print("\nTraza global (%d eventos):\n%s" % (len(traza), traza))
     print("Estado final:", final)
@@ -283,37 +303,41 @@ if __name__ == "__main__":
 # CADENAS DE PRUEBA PARA JFLAP (Input > Multiple Run)
 # =============================================================================
 PRUEBAS = {
-    "1_alimentador": [("dp", "llega una pieza y el robot la coge"), ("dpdp", "dos piezas seguidas"),
-                      ("p", "el robot no puede coger si no hay pieza"),
-                      ("d", "acaba con la pieza esperando (A1 no es final)")],
+    "1_alimentador": [("dmp", "llega una pieza y el robot la lleva a INSP1"),
+                      ("dmpdnp", "dos piezas: la 1ª a INSP1 y la 2ª a INSP2"),
+                      ("dmi", "rearme con el robot yendo a por la pieza"),
+                      ("mp", "no se puede ordenar recogerla si no hay pieza"),
+                      ("dm", "acaba con el robot yendo a por la pieza (A2 no es final)")],
     "2_robot": [("iompq", "calibrar y llevar de la plataforma a INSP1"),
-                ("iompqnrajgt", "pieza buena: PLAT, INSP1, INSP2, pallet"),
-                ("iompqbru", "pieza con metal: PLAT, INSP1, descarte"),
-                ("iompqnrafgu", "fallo de calidad: PLAT, INSP1, INSP2, descarte"),
+                ("iompqnpa", "INSP1 y, mientras mide, otra pieza a INSP2"),
+                ("iompqjt", "pieza válida de INSP1 al pallet"),
+                ("iompqnpabugt", "INSP1 al cubo e INSP2 al pallet"),
                 ("iompeio", "falla al coger y se rearma"),
                 ("m", "no puede moverse sin calibrar"),
                 ("iomq", "no puede dejar en INSP1 sin haber cogido"),
-                ("iompqn", "acaba a medio movimiento (R5 no es final)")],
-    "3_inspeccion_metal": [("qyr", "sin metal y retirada"), ("qzr", "con metal y retirada"),
-                           ("qs", "rearme a mitad de la medida"),
-                           ("qr", "no se retira antes de tener resultado"),
-                           ("qy", "acaba con la pieza sin retirar (I2 no es final)")],
-    "4_inspeccion_calidad": [("akg", "calidad OK y retirada"), ("avg", "fallo de calidad y retirada"),
-                             ("ag", "no se retira antes de tener resultado"),
-                             ("ak", "acaba con la pieza sin retirar (Q2 no es final)")],
-    "5_pallet": [("tttwc", "se llena, la cinta lo saca y se pone otro"), ("tttwctttwc", "dos pallets"),
-                 ("tttt", "no cabe una 4ª pieza"), ("tttc", "no se pone pallet antes de sacar el lleno"),
-                 ("tttw", "acaba sin pallet en la cinta (P4 no es final)")],
+                ("iompqj", "acaba a medio movimiento (R7 no es final)")],
+    "3_inspeccion1": [("mqyj", "válida y al pallet"), ("mqzb", "rechazada y al cubo"),
+                      ("mqi", "rearme a mitad de la medida"),
+                      ("mqyb", "una pieza válida no puede ir al cubo"),
+                      ("mqj", "no se retira antes de tener resultado"),
+                      ("mqy", "acaba con la pieza sin retirar (I3 no es final)")],
+    "4_inspeccion2": [("nakg", "válida y al pallet"), ("navf", "rechazada y al cubo"),
+                      ("nakf", "una pieza válida no puede ir al cubo"),
+                      ("na", "acaba midiendo (Q2 no es final)")],
+    "5_pallet": [("jtjtjtwc", "se llena, la cinta lo saca y se pone otro"),
+                 ("jtgtjtwcgtjtgtwc", "dos pallets con piezas de INSP1 e INSP2"),
+                 ("jtjtjtj", "no se manda una pieza al pallet lleno"),
+                 ("jtjtjtc", "no se pone pallet antes de sacar el lleno"),
+                 ("jtjtjtw", "acaba sin pallet en la cinta (P4 no es final)")],
     "6_lotes": [("ww", "objetivo: 2 pallets"), ("www", "se puede seguir produciendo"),
                 ("w", "con 1 pallet no se ha cumplido el objetivo")],
-    "7_coordinador": [("sohqyaklt", "pieza buena al pallet"),
-                      ("sohqzu", "pieza con metal al descarte"),
-                      ("sohqyavu", "pieza con fallo de calidad al descarte"),
-                      ("sohqyaklthqx", "STOP a mitad de ciclo no se atiende (se memoriza)"),
-                      ("sohqyakltx", "STOP atendido al acabar el ciclo"),
-                      ("sohqeso", "fallo, rearme y otra vez en marcha"),
-                      ("sohqya", "acaba en el control de calidad (C7 no es final)"),
-                      ("sohqk", "no hay control de calidad sin pasar por INSP2")],
+    "7_coordinador": [("somnjb", "en marcha da órdenes al robot"),
+                      ("somxs", "STOP y reanudar"),
+                      ("soeso", "fallo, rearme y otra vez en marcha"),
+                      ("somx", "acaba parada (C3 es final)"),
+                      ("soxm", "con la celda parada no hay órdenes"),
+                      ("sm", "no hay órdenes mientras se calibra"),
+                      ("s", "acaba calibrando (C1 no es final)")],
 }
 
 
@@ -321,6 +345,6 @@ def cadenas_prueba(A, traza_global):
     """Rutina cadenas_prueba: pruebas a mano + proyección de la ejecución completa."""
     filas = [(c, d, acepta(A, c)[0]) for c, d in PRUEBAS[A["clave"]]]
     cad = proyectar(traza_global, A)
-    filas.append((cad, "ejecución completa: 8 piezas (1 con metal, 1 fallo de calidad), 2 pallets, STOP",
+    filas.append((cad, "ejecución completa: 8 piezas en paralelo (1 con metal, 1 fallo de calidad), 2 pallets, STOP",
                   acepta(A, cad)[0]))
     return filas

@@ -10,11 +10,11 @@
 
  Arduino 1 (inspeccion.ino):
      ?        -> ID,INSPECCION,<INSP1>/<INSP2>
-     q        -> pieza en INSP1: a los 7 s responde y (sin metal) o z (con metal)
-     r        -> pieza retirada de INSP1
-     a        -> pieza en INSP2: a los 3 s responde k (calidad OK) o v (NOK)
-     g        -> pieza retirada de INSP2
-     PROB,0   -> sin fallos de calidad (PROB,100: siempre falla)   s -> rearme
+     m  y q   -> pieza en INSP1: a los 7,5 s responde y (válida) o z,METAL / z,CALIDAD
+     j  o  b  -> el robot retira la pieza de INSP1 (j si era válida, b si era rechazada)
+     n  y a   -> pieza en INSP2: a los 7,5 s responde k (válida) o v,METAL / v,CALIDAD
+     g  o  f  -> el robot retira la pieza de INSP2
+     PROB,0   -> sin fallos de calidad (PROB,100: siempre falla)   i -> vaciar los dos puestos
  Arduino 2 (panel.ino):
      ?             -> ID,PANEL,<modo>
      LUZ,MARCHA    -> verde  (OFF ESPERA MARCHA PALLET PARO FALLO)

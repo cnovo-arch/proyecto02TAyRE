@@ -1,5 +1,5 @@
 # Proyecto 02 TAyRE · Celda robotizada OCEANIX S.A. "Inspección y empaque"
-## Guía paso a paso (layout v2: plataforma + 2 inspecciones + pallet sobre la cinta)
+## Guía paso a paso (v3: plataforma + 2 puestos de inspección en paralelo + pallet sobre la cinta)
 
 **Entrega: 10/12/2026 a las 19:00.** Hay que subir el informe en PDF y un ZIP con los programas, y hacer la demostración de la celda funcionando.
 
@@ -8,13 +8,13 @@
 ## 0. Qué hace la celda y cómo está organizada
 
 ```
- operador ─► PLATAFORMA (sensor IR) ─Ned2─► INSP1: detector de metales (>= 7 s)
-                                              ├─ con metal ─Ned2─► CUBO DE DESCARTE
-                                              └─ sin metal ─Ned2─► INSP2: control aleatorio de calidad
-                                                                     ├─ fallo ─Ned2─► CUBO DE DESCARTE
-                                                                     └─ OK ────Ned2─► PALLET sobre la cinta (3 huecos)
+                                    ┌─► INSP1: metales (>= 7 s) + calidad aleatoria ─┐
+ operador ─► PLATAFORMA (sensor IR) ┤                                                ├─ válida ───Ned2─► PALLET sobre la cinta (3 huecos)
+                                    └─► INSP2: metales (>= 7 s) + calidad aleatoria ─┘─ rechazada ─Ned2─► CUBO DE DESCARTE
+ El robot deja la pieza en INSP1. Mientras INSP1 mide, si llega otra pieza la deja en INSP2.
+ En cuanto un puesto tiene resultado, la lleva al pallet o al cubo. Si no llega ninguna pieza, no espera.
  Pallet lleno ─► la cinta lo saca 12 s hacia el operador ─► el operador pone uno vacío entre los topes y pulsa PALLET
- Objetivo: 2 pallets completos y nº de piezas descartadas (con su causa).
+ Objetivo: 2 pallets completos y nº de piezas descartadas (con su causa: metal o calidad).
 ```
 
 Cada proceso es un **autómata finito determinista (máquina de Moore)**, definido una sola vez en `modelos.py`. Los mismos autómatas están en JFLAP (`jflap/*.jff`).
@@ -23,8 +23,8 @@ Cada proceso es un **autómata finito determinista (máquina de Moore)**, defini
 |---|---|---|
 | G_A | Alimentador (plataforma + sensor IR) | PC, `supervisor.py` |
 | G_R | Robot Ned2 | PC, `nodo_ned2.py` (otra terminal) |
-| G_I1 | Inspección 1: detector de metales (>= 7 s) | **Arduino 1**, `arduino/inspeccion/inspeccion.ino` |
-| G_I2 | Inspección 2: control aleatorio de calidad | **Arduino 1**, mismo programa |
+| G_I1 | Puesto INSP1: metales (>= 7 s) + calidad aleatoria | **Arduino 1**, `arduino/inspeccion/inspeccion.ino` |
+| G_I2 | Puesto INSP2: metales (>= 7 s) + calidad aleatoria | **Arduino 1**, mismo programa |
 | G_P | Pallet (3) sobre la cinta de salida (12 s) | PC, `supervisor.py` (la cinta se mueve a través del Ned2) |
 | G_L | Lotes (objetivo de 2 pallets) | PC, `supervisor.py` |
 | G_C | Coordinador (sincronización) | PC, `supervisor.py` |
@@ -58,8 +58,9 @@ Cada proceso es un **autómata finito determinista (máquina de Moore)**, defini
 2. Descomprimid el ZIP y abrid una terminal en la carpeta. Instalad las librerías: `pip install -r requirements.txt`
 3. Comprobad que todo funciona **sin hardware**: `python test_celda.py`. Debe terminar con `TODAS LAS PRUEBAS SUPERADAS`. La prueba:
    - simula una producción de 2 pallets con descartes por metal y por calidad;
-   - simula la salida del pallet por la cinta y la espera del pallet nuevo;
-   - prueba STOP a mitad de ciclo, un fallo del robot con rearme y la pérdida del enlace;
+   - comprueba que, mientras INSP1 mide, la siguiente pieza va a INSP2, y que con una sola pieza el robot no se queda esperando;
+   - simula la salida del pallet por la cinta y dos piezas válidas esperando al pallet nuevo;
+   - prueba STOP con el robot en movimiento, un fallo del robot con rearme y la pérdida del enlace;
    - comprueba que las trazas las aceptan los autómatas de JFLAP.
 
 ## 2. Ver la celda funcionando en simulación
@@ -74,13 +75,13 @@ python supervisor.py --sim
 | `1` | Poner una pieza **sin metal** en la plataforma (si está ocupada, queda en la bandeja) |
 | `2` | Poner una pieza **con metal** |
 | `c` | Pallet vacío colocado (solo cuando la cinta ya ha sacado el lleno) |
-| `x` | STOP (si hay un ciclo en curso, para al acabarlo) |
+| `x` | STOP (el robot acaba el movimiento que tenga y no hace más) |
 | `e` | Estado e informe de producción |
 | `fin` | Salir |
 
 En `logs/` se guardan dos ficheros:
 - `traza_celda.csv`: todas las transiciones de todos los autómatas;
-- `produccion.csv`: una línea por pieza con resultado, metal, calidad, destino y tiempo de ciclo.
+- `produccion.csv`: una línea por pieza con puesto (INSP1/INSP2), resultado, causa, destino y tiempo de ciclo.
 
 ---
 
@@ -89,8 +90,8 @@ En `logs/` se guardan dos ficheros:
 | Punto | X (cm) | Y (cm) | Z (cm) | Qué es |
 |---|---|---|---|---|
 | PLAT | −5 | −27 | 4,5 | Plataforma de alimentación (sensor IR en el soporte rojo) |
-| INSP1 | 28 | 10 | 11 | Sensor 1: detector de metales (derecha de la caja) |
-| INSP2 | 28 | 3 | 11 | Sensor 2: control de calidad (izquierda de la caja) |
+| INSP1 | 28 | 10 | 11 | Puesto 1: bobina derecha de la caja |
+| INSP2 | 28 | 3 | 11 | Puesto 2: bobina izquierda de la caja |
 | PAL1 / PAL2 / PAL3 | 0 | 32 / 27,5 / 23 | 10,5 | Huecos del pallet sobre la cinta (se llena del 1 al 3) |
 | DESC | 16 | 1 | 15 | Encima del cubo de descarte |
 | ESPERA | 14 | −6 | 25 | Pose alta de espera, fuera del detector |
@@ -112,15 +113,15 @@ Origen en el eje del robot. X va hacia el operador e Y hacia su derecha, que son
 - **Todos los puntos están entre 16 y 32 cm del eje**, dentro del alcance de 44 cm y casi todos en la zona óptima de 15–30 cm. PAL1, a 32 cm, es válido.
 - **Flujo corto y ordenado:**
   - la plataforma está a la izquierda, fuera del camino;
-  - la caja del detector está delante, con las dos posiciones juntas: el traslado INSP1 → INSP2 es de solo 7 cm;
+  - la caja del detector está delante, con los dos puestos juntos;
   - el pallet está a la derecha y el descarte en el centro, a la misma distancia de INSP1 y de INSP2.
-- **Dos posiciones de inspección:** INSP1 hace los 7 s de detector de metales e INSP2 el control aleatorio de calidad. Si hay metal, la pieza no llega a INSP2 y va directa al descarte.
-- **La cinta como salida de pallets:** el pallet lleno sale solo hacia el operador, que nunca entra en la zona del robot para cambiarlo. Mientras tanto la celda sigue inspeccionando; solo una pieza conforme espera a que haya pallet.
+- **Dos puestos de inspección en paralelo:** los dos hacen los 7 s de detector de metales y el control aleatorio de calidad. Mientras uno mide, el robot carga el otro, así que las esperas de 7 s se solapan y casi se duplica la producción.
+- **La cinta como salida de pallets:** el pallet lleno sale solo hacia el operador, que nunca entra en la zona del robot para cambiarlo. Mientras tanto la celda sigue inspeccionando: las piezas válidas esperan en su puesto y las rechazadas van al cubo.
 - **Operador fuera del alcance:** pone las piezas en la plataforma (zona de piezas por cargar a su izquierda), recoge los pallets llenos al final de la cinta y maneja el panel desde el borde de la mesa.
-- **Detector protegido:** el robot espera en una pose alta (ESPERA) mientras se mide, para que la pinza metálica no falsee la medida.
+- **Detector protegido:** tras dejar una pieza el robot sube a ESPERA, y el Arduino no cuenta el tiempo de medida mientras el robot está cerca del detector, para que la pinza no falsee la medida.
 - **Señalización:**
   - baliza: verde = marcha; ámbar intermitente = iniciando; ámbar/verde con pitido = pallet saliendo o falta pallet; rojo fijo = paro; rojo intermitente con zumbador = fallo;
-  - LEDs de cada posición de inspección: azul = midiendo, verde = OK, rojo = rechazo con pitido;
+  - LEDs de cada puesto: azul parpadeando = el robot trae la pieza, azul fijo = midiendo, verde = válida, rojo = rechazada con pitido;
   - anillo LED del Ned2 con el estado del robot.
 
 ---
@@ -130,7 +131,7 @@ Origen en el eje del robot. X va hacia el operador e Y hacia su derecha, que son
 Todo el detalle, agujero a agujero, está en **`docs/CABLEADO.md`** y `docs/diagramas/cableado_protoboard.png`.
 
 - **Arduino 1 (inspección):**
-  - detector de metales en D4;
+  - detector de metales en D4 (un solo detector para los dos puestos; si tenéis dos, el segundo en D5 y `DETECTOR_UNICO = false`);
   - LEDs de INSP1 en D9/D10/D11 y de INSP2 en D6/D7/D8;
   - zumbador en D12.
 - **Arduino 2 (panel):**
@@ -143,11 +144,11 @@ Todo el detalle, agujero a agujero, está en **`docs/CABLEADO.md`** y `docs/diag
 ## 5. Robot y cinta
 
 1. Conectad la **cinta (cable del lado del motor) al puerto A o B** del Ned2 con el robot apagado. Si el sensor del soporte rojo es el IR de Niryo, va al **puerto C** y en `config.py` ponéis `SENSOR_PLATAFORMA_EN = "NED2"`.
-2. Conectad el PC al robot por la Wi-Fi del robot (`10.10.10.10`) o por cable (`169.254.200.200`) y poned la IP en `config.py`. Si `nodo_ned2.py` da `timed out`, probad `ping` y `Test-NetConnection <IP> -Port 40001`.
-3. Revisad las poses con `python ensenar_posiciones.py --probar`.
+2. Conectad el PC al robot por la Wi-Fi del robot (`10.10.10.10`) o por cable (`169.254.200.200`, la que viene ya en `config.py`) y poned la IP en `config.py`. Si `nodo_ned2.py` da `timed out`, probad `ping` y `Test-NetConnection <IP> -Port 40001`.
+3. Comprobad las poses con `python ensenar_posiciones.py --comprobar` y recorredlas con `python ensenar_posiciones.py --probar`.
    - **Yaw:** en `posiciones.json` está a 0; si la pinza no cierra por el lado corto de la pieza, volved a enseñar esa pose.
    - **Z:** son las del plano; comprobad que la pinza no choca.
-4. Ajustad `T_EVACUAR_PALLET` (12 s) y `CINTA_SENTIDO_ADELANTE` para que el pallet llegue a la zona de pallets llenos.
+4. Ajustad `T_EVACUAR_PALLET` (12 s) y `CINTA_SENTIDO_ADELANTE` para que el pallet llegue a la zona de pallets llenos. En v3 viene en `False` (sentido invertido); si el pallet va hacia el lado equivocado, ponedlo en `True`.
 
 ## 6. Puesta en marcha
 
@@ -162,7 +163,7 @@ Poned una pieza en la plataforma y pulsad `1` (o `2` si tiene metal).
 - Terminal 2: `python supervisor.py`
 
 1. Poned un pallet vacío entre los topes y pulsad **START**.
-2. Id dejando piezas en la plataforma. Cada una pasa ≥ 7 s en INSP1 y después va al descarte (con metal) o a INSP2. De INSP2 va al pallet o al descarte.
+2. Id dejando piezas en la plataforma. La primera va a INSP1; si llega otra mientras INSP1 mide, va a INSP2. Cada pieza pasa ≥ 7 s en su puesto y después va al pallet (válida) o al cubo (metal o fallo de calidad). Si no ponéis más piezas, el robot recoge la que haya en cuanto tenga resultado.
 3. Cuando el pallet se llena, la cinta lo saca (baliza ámbar/verde). Recogedlo, poned uno vacío y pulsad **PALLET**.
 4. Al segundo pallet aparece **OBJETIVO CUMPLIDO** con las piezas descartadas y su causa. Pulsad STOP.
 
@@ -176,7 +177,8 @@ Poned una pieza en la plataforma y pulsad `1` (o `2` si tiene metal).
 | PALLET no hace nada | Solo se acepta cuando la cinta ya ha terminado de sacar el pallet lleno. |
 | El pallet no llega o se pasa | `T_EVACUAR_PALLET`, `CINTA_SENTIDO_ADELANTE` y el tope final de la cinta. |
 | Siempre (o nunca) detecta metal | `FERROSO_ACTIVO_BAJO` en `inspeccion.ino` y la sensibilidad del detector. |
-| `TIMEOUT en C...` | Aumentad ese tiempo en `config.TIMEOUTS`. |
+| `TIMEOUT en ...` | Aumentad ese tiempo en `config.TIMEOUTS` (`R1`, `MOVIMIENTO` o `MEDIDA`). |
+| Una pieza buena sale rechazada por METAL cuando hay dos en la caja | Con un solo detector, si las dos piezas llegan casi a la vez se rechazan las dos por seguridad. Subid la sensibilidad o separad más las bobinas; con dos detectores, `DETECTOR_UNICO = false`. |
 
 ---
 
@@ -186,10 +188,10 @@ Poned una pieza en la plataforma y pulsad `1` (o `2` si tiene metal).
 |---|---|
 | 1. Layout (0,5) | Plano con cotas en 3D, contornos, topes y justificación (apartado 3) |
 | 2. Sensores y señales (1) | Sensor IR de la plataforma y detector de metales. Baliza de 6 modos, 2 zumbadores, 6 LEDs de inspección y anillo LED del Ned2 |
-| 3. Software del Ned2 (1) | `nodo_ned2.py` con G_R: 5 tipos de traslado en fases, cinta entre fases, errores |
-| 4. Sincronización y control (5,5) | G_A alimentador, G_I1/G_I2 inspección, G_P pallet y cinta, G_R robot y G_C sincronización. Bus de eventos con composición síncrona, watchdog, parada a fin de ciclo y rearme |
+| 3. Software del Ned2 (1) | `nodo_ned2.py` con G_R: 6 tipos de traslado en fases, cinta entre fases, errores |
+| 4. Sincronización y control (5,5) | G_A alimentador, G_I1/G_I2 puestos de inspección, G_P pallet y cinta, G_R robot y G_C modo. Bus de eventos con composición síncrona, control supervisor (órdenes controlables con prioridad), watchdog, parada ordenada y rearme |
 | 5. Empacar 2 pallets (1) | G_L con objetivo de 2 pallets e informe de descartadas con su causa |
-| 6. Optimización (1) | La celda sigue trabajando mientras la cinta saca el pallet lleno. Si hay metal, la pieza va directa al descarte sin pasar por INSP2. Sin vueltas a HOME entre ciclos. Tiempos de ciclo medidos en `produccion.csv` |
+| 6. Optimización (1) | Dos puestos de inspección en paralelo: mientras uno mide 7 s, el robot carga el otro. El robot no espera al sensor IR si tiene un resultado que recoger. La celda sigue trabajando mientras la cinta saca el pallet lleno. Tiempos por pieza en `produccion.csv` |
 
 ## 8. Material para el informe
 

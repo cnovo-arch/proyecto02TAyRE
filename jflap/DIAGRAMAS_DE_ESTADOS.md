@@ -4,7 +4,7 @@ Generado por `generar_doc_estados.py` a partir de `automatas_celda.py`. Los fich
 
 ## 1. Método: cómo se hace el diagrama de estados de un proceso
 
-1. **Divide la celda en procesos**, uno por componente de la rúbrica: alimentador, robot, inspección y pallet. Añade el **coordinador**, que es la sincronización, y los lotes para el objetivo de 2 pallets.
+1. **Divide la celda en procesos**, uno por componente de la rúbrica: alimentador, robot, los dos puestos de inspección y pallet. Añade el **coordinador**, que es la sincronización, y los lotes para el objetivo de 2 pallets.
 2. **Eventos de cada proceso.** Son lo que le llega: sensores, pulsadores, órdenes del coordinador y condiciones de tiempo (por ejemplo, «t ≥ 7 s», como `EventoTiempo` en el semáforo). Asigna **una letra a cada evento**, porque JFLAP lee caracteres.
 3. **Estados.** Cada estado es lo que el proceso está haciendo o esperando. La regla es esta: si un mismo evento debe provocar reacciones distintas según lo que haya pasado antes, necesitas estados distintos.
 4. **Salidas de cada estado**: LEDs, motor, órdenes. Es lo que hará `LanzarAccionesEstado()`. Las salidas dependen solo del estado, así que es una **máquina de Moore**, como el semáforo.
@@ -17,53 +17,50 @@ Generado por `generar_doc_estados.py` a partir de `automatas_celda.py`. Los fich
 
 ### Cómo se sincronizan los procesos
 
-- Las **salidas del coordinador** son órdenes (`i m n b j f`), y cada una es un **evento de entrada** del robot.
-- Las **respuestas del robot** (`o p q r a g t u e`) son entradas del coordinador y de los demás procesos:
-  - `p` vacía la plataforma;
-  - `q` y `a` ponen en marcha INSP1 e INSP2;
-  - `r` y `g` las liberan;
-  - `t` suma una pieza al pallet.
-- Hay **eventos de condición**, que se calculan leyendo el estado de otro autómata:
-  - `h` = hay pieza en la plataforma;
-  - `l` = hay pallet y le queda hueco.
+- **Composición síncrona.** Cada letra se aplica a la vez a todos los autómatas que la tienen en su alfabeto, y solo puede ocurrir si **todos** la admiten en su estado actual.
+- **Órdenes controlables** (`m n j b g f`). Las da el supervisor, pero cada una necesita el permiso de varios autómatas:
+  - `m` (plataforma → INSP1): pieza en la plataforma (G_A en A1), robot libre (G_R en R2), INSP1 libre (G_I1 en I0) y celda en marcha (G_C en C2);
+  - `n` (plataforma → INSP2): igual, con INSP2 libre;
+  - `j` / `g` (INSP1 / INSP2 → pallet): pieza VÁLIDA en ese puesto y **hueco en el pallet** (G_P en P0, P1 o P2, que tienen un bucle `j`/`g`);
+  - `b` / `f` (INSP1 / INSP2 → cubo): pieza RECHAZADA en ese puesto.
+- **Política del supervisor.** Entre las órdenes posibles elige, por este orden: sacar el resultado más antiguo y después cargar INSP1 y luego INSP2. Así, mientras INSP1 mide sus 7 s, si llega otra pieza va a INSP2, y si no llega ninguna el robot recoge INSP1 en cuanto tiene resultado (no se queda esperando al sensor IR).
+- **Respuestas del robot** (`o p q a t u e`): `p` vacía la plataforma; `q` y `a` ponen a medir INSP1 e INSP2; `t` suma una pieza al pallet; `u` la suma a los descartes.
+- **Resultados de los puestos** (`y z k v`): `z` y `v` llevan como dato la causa del rechazo (`METAL` o `CALIDAD`), que el supervisor usa para el informe de descartados.
 - La **cinta es la salida de los pallets llenos**. Cuando el pallet se llena (P3), la cinta funciona 12 s; al terminar llega el evento `w` y el operador pone un pallet vacío y pulsa PALLET (`c`).
-- **STOP** se memoriza y solo se atiende en C2, así que la celda para al acabar el ciclo. **START** (`s`) también reinicia las dos posiciones de inspección al rearmar.
-- **Optimización:** mientras la cinta saca el pallet lleno, la celda sigue trabajando. Solo una pieza conforme espera en C8 hasta que hay pallet.
+- **STOP** (`x`) deja la celda en PARADA: el robot acaba el movimiento que tenga y no recibe más órdenes; los puestos terminan su medida. **START** (`s`) reanuda. Tras un FALLO, START rearma: se calibra el robot y la orden `i` vacía los dos puestos.
+- **Optimización:** mientras la cinta saca el pallet lleno o falta pallet, la celda sigue inspeccionando (las piezas válidas esperan en su puesto y las rechazadas van al cubo).
 
 ## 2. Alfabeto de eventos (común a todos los autómatas)
 
 | Letra | Evento | Significado | Lo genera | Lo usan |
 |---|---|---|---|---|
-| s | START | Pulsador START (marcha / rearme) | Operador | inspeccion_metal, inspeccion_calidad, coordinador |
-| x | STOP | Pulsador STOP (se memoriza y se atiende al acabar el ciclo) | Operador | coordinador |
+| s | START | Pulsador START (marcha, reanudar tras STOP o rearme tras FALLO) | Operador | coordinador |
+| x | STOP | Pulsador STOP: no se dan más órdenes; el robot acaba el movimiento en curso | Operador | coordinador |
 | c | PALLET_COLOCADO | Pulsador PALLET: hay un pallet vacío entre los topes de la cinta | Operador | pallet |
 | d | PIEZA_DETECTADA | El sensor IR de la plataforma ve una pieza | Sensor plataforma | alimentador |
-| h | HAY_PIEZA | Condición: el alimentador está en CON_PIEZA | Alimentador | coordinador |
-| i | INICIAR_ROBOT | Orden: calibrar el robot e ir a ESPERA | Coordinador | robot |
+| i | INICIAR | Orden: calibrar el robot y vaciar los puestos de inspección | Coordinador | alimentador, robot, inspeccion1, inspeccion2 |
 | o | ROBOT_OK | El robot está calibrado y en ESPERA | Robot | robot, coordinador |
 | e | ERROR | Fallo del robot, pérdida de enlace o timeout | Robot / watchdog | robot, coordinador |
-| m | MOVER_PLAT_INSP1 | Orden: llevar la pieza de la plataforma a INSP1 | Coordinador | robot |
-| n | MOVER_INSP1_INSP2 | Orden: llevar la pieza sin metal de INSP1 a INSP2 | Coordinador | robot |
-| b | MOVER_INSP1_DESC | Orden: llevar la pieza con metal de INSP1 al descarte | Coordinador | robot |
-| j | MOVER_INSP2_PALLET | Orden: llevar la pieza conforme de INSP2 al pallet | Coordinador | robot |
-| f | MOVER_INSP2_DESC | Orden: llevar la pieza con fallo de calidad al descarte | Coordinador | robot |
+| m | MOVER_PLAT_INSP1 | Orden: llevar la pieza de la plataforma a INSP1 | Supervisor | alimentador, robot, inspeccion1, coordinador |
+| n | MOVER_PLAT_INSP2 | Orden: llevar la pieza de la plataforma a INSP2 | Supervisor | alimentador, robot, inspeccion2, coordinador |
+| j | MOVER_INSP1_PALLET | Orden: llevar la pieza válida de INSP1 al pallet | Supervisor | robot, inspeccion1, pallet, coordinador |
+| b | MOVER_INSP1_DESC | Orden: llevar la pieza rechazada de INSP1 al cubo | Supervisor | robot, inspeccion1, coordinador |
+| g | MOVER_INSP2_PALLET | Orden: llevar la pieza válida de INSP2 al pallet | Supervisor | robot, inspeccion2, pallet, coordinador |
+| f | MOVER_INSP2_DESC | Orden: llevar la pieza rechazada de INSP2 al cubo | Supervisor | robot, inspeccion2, coordinador |
 | p | COGIDA_PLAT | El robot ha cogido la pieza de la plataforma | Robot | alimentador, robot |
-| q | DEJADA_INSP1 | El robot ha dejado la pieza en INSP1 y se ha apartado | Robot | robot, inspeccion_metal, coordinador |
-| r | COGIDA_INSP1 | El robot ha cogido la pieza de INSP1 | Robot | robot, inspeccion_metal |
-| a | DEJADA_INSP2 | El robot ha dejado la pieza en INSP2 y se ha apartado | Robot | robot, inspeccion_calidad, coordinador |
-| g | COGIDA_INSP2 | El robot ha cogido la pieza de INSP2 | Robot | robot, inspeccion_calidad |
-| t | DEJADA_PALLET | El robot ha dejado la pieza en el pallet | Robot | robot, pallet, coordinador |
-| u | DEJADA_DESC | El robot ha soltado la pieza en el cubo de descarte | Robot | robot, coordinador |
-| y | SIN_METAL | INSP1: t >= 7 s y el detector no ha visto metal | Inspección 1 | inspeccion_metal, coordinador |
-| z | CON_METAL | INSP1: t >= 7 s y el detector ha visto metal | Inspección 1 | inspeccion_metal, coordinador |
-| k | CALIDAD_OK | INSP2: control aleatorio de calidad superado | Inspección 2 | inspeccion_calidad, coordinador |
-| v | CALIDAD_NOK | INSP2: fallo aleatorio de los parámetros de calidad | Inspección 2 | inspeccion_calidad, coordinador |
-| l | HAY_HUECO | Condición: hay pallet y le queda hueco (pallet en P0, P1 o P2) | Pallet | coordinador |
+| q | DEJADA_INSP1 | El robot ha dejado la pieza en INSP1 y se ha apartado | Robot | robot, inspeccion1 |
+| a | DEJADA_INSP2 | El robot ha dejado la pieza en INSP2 y se ha apartado | Robot | robot, inspeccion2 |
+| t | DEJADA_PALLET | El robot ha dejado la pieza en el pallet | Robot | robot, pallet |
+| u | DEJADA_DESC | El robot ha soltado la pieza en el cubo de descarte | Robot | robot |
+| y | INSP1_VALIDA | INSP1: >= 7 s sin metal y control aleatorio de calidad superado | Inspección 1 | inspeccion1 |
+| z | INSP1_RECHAZO | INSP1: metal detectado o fallo aleatorio de calidad (dato: METAL\|CALIDAD) | Inspección 1 | inspeccion1 |
+| k | INSP2_VALIDA | INSP2: >= 7 s sin metal y control aleatorio de calidad superado | Inspección 2 | inspeccion2 |
+| v | INSP2_RECHAZO | INSP2: metal detectado o fallo aleatorio de calidad (dato: METAL\|CALIDAD) | Inspección 2 | inspeccion2 |
 | w | PALLET_EVACUADO | La cinta ha funcionado 12 s y el pallet lleno ha salido | Pallet (temporizador) | pallet, lotes |
 
 ## G_A · ALIMENTADOR (plataforma + sensor IR)
 
-**X** = {A0, A1} · **E** = {d, p} · **x0** = A0 · **Xm** = {A0}
+**X** = {A0, A1, A2} · **E** = {d, i, m, n, p} · **x0** = A0 · **Xm** = {A0}
 
 ![1_alimentador](diagramas/estados_1_alimentador.png)
 
@@ -71,17 +68,23 @@ Generado por `generar_doc_estados.py` a partir de `automatas_celda.py`. Los fich
 |---|---|---|---|
 | A0 (inicial) (marcado) | VACIA | No hay pieza en la plataforma | — |
 | A1 | CON_PIEZA | Hay una pieza esperando al robot | — |
+| A2 | RECOGIENDO | El robot va a por la pieza (orden m o n) | — |
 
 | Estado | Evento | Siguiente estado |
 |---|---|---|
 | A0 | d (PIEZA_DETECTADA) | A1 |
-| A1 | p (COGIDA_PLAT) | A0 |
+| A1 | m (MOVER_PLAT_INSP1) | A2 |
+| A1 | n (MOVER_PLAT_INSP2) | A2 |
+| A2 | p (COGIDA_PLAT) | A0 |
+| A0 | i (INICIAR) | A0 |
+| A1 | i (INICIAR) | A1 |
+| A2 | i (INICIAR) | A0 |
 
-Fichero JFLAP: `1_alimentador.jff` · 2 estados, 2 símbolos, 2 transiciones.
+Fichero JFLAP: `1_alimentador.jff` · 3 estados, 5 símbolos, 7 transiciones.
 
 ## G_R · ROBOT NED2
 
-**X** = {R0, R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12} · **E** = {i, o, e, m, n, b, j, f, p, q, r, a, g, t, u} · **x0** = R0 · **Xm** = {R2}
+**X** = {R0, R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11} · **E** = {i, o, e, m, n, j, b, g, f, p, q, a, t, u} · **x0** = R0 · **Xm** = {R2}
 
 ![2_robot](diagramas/estados_2_robot.png)
 
@@ -89,128 +92,138 @@ Fichero JFLAP: `1_alimentador.jff` · 2 estados, 2 símbolos, 2 transiciones.
 |---|---|---|---|
 | R0 (inicial) | SIN_CALIBRAR | Robot encendido, sin calibrar | anillo blanco |
 | R1 | CALIBRANDO | Calibrando y yendo a ESPERA | anillo ámbar |
-| R2 (marcado) | EN_ESPERA | Pinza vacía y libre, esperando orden | anillo verde |
-| R3 | COGIENDO_PLAT | Pick en la plataforma | anillo azul |
-| R4 | DEJANDO_INSP1 | Place en INSP1 y vuelta a ESPERA | anillo azul |
-| R5 | COGIENDO_INSP1_OK | Pick en INSP1 (destino INSP2) | anillo azul |
-| R6 | DEJANDO_INSP2 | Place en INSP2 y vuelta a ESPERA | anillo azul |
-| R7 | COGIENDO_INSP1_NOK | Pick en INSP1 (destino descarte) | anillo azul |
-| R8 | COGIENDO_INSP2_OK | Pick en INSP2 (destino pallet) | anillo azul |
-| R9 | DEJANDO_PALLET | Place en el hueco libre del pallet | anillo azul |
-| R10 | COGIENDO_INSP2_NOK | Pick en INSP2 (destino descarte) | anillo azul |
-| R11 | DEJANDO_DESC | Soltar encima del cubo de descarte | anillo azul |
-| R12 | FALLO | Error de movimiento; espera rearme | anillo rojo |
+| R2 (marcado) | LIBRE | Pinza vacía en ESPERA, esperando orden | anillo verde |
+| R3 | COGIENDO_PLAT_1 | Pick en la plataforma (destino INSP1) | pick PLAT · anillo azul |
+| R4 | DEJANDO_INSP1 | Place en INSP1 y vuelta a ESPERA | place INSP1 · anillo azul |
+| R5 | COGIENDO_PLAT_2 | Pick en la plataforma (destino INSP2) | pick PLAT · anillo azul |
+| R6 | DEJANDO_INSP2 | Place en INSP2 y vuelta a ESPERA | place INSP2 · anillo azul |
+| R7 | INSP1_A_PALLET | Pick en INSP1 y place en el hueco libre del pallet | pick INSP1 + place PALk · anillo azul |
+| R8 | INSP1_A_DESC | Pick en INSP1 y soltar en el cubo | pick INSP1 + place DESC · anillo azul |
+| R9 | INSP2_A_PALLET | Pick en INSP2 y place en el hueco libre del pallet | pick INSP2 + place PALk · anillo azul |
+| R10 | INSP2_A_DESC | Pick en INSP2 y soltar en el cubo | pick INSP2 + place DESC · anillo azul |
+| R11 | FALLO | Error de movimiento; espera rearme | anillo rojo |
 
 | Estado | Evento | Siguiente estado |
 |---|---|---|
-| R0 | i (INICIAR_ROBOT) | R1 |
+| R0 | i (INICIAR) | R1 |
 | R1 | o (ROBOT_OK) | R2 |
-| R2 | i (INICIAR_ROBOT) | R1 |
+| R2 | i (INICIAR) | R1 |
 | R2 | m (MOVER_PLAT_INSP1) | R3 |
 | R3 | p (COGIDA_PLAT) | R4 |
 | R4 | q (DEJADA_INSP1) | R2 |
-| R2 | n (MOVER_INSP1_INSP2) | R5 |
-| R5 | r (COGIDA_INSP1) | R6 |
+| R2 | n (MOVER_PLAT_INSP2) | R5 |
+| R5 | p (COGIDA_PLAT) | R6 |
 | R6 | a (DEJADA_INSP2) | R2 |
-| R2 | b (MOVER_INSP1_DESC) | R7 |
-| R7 | r (COGIDA_INSP1) | R11 |
-| R2 | j (MOVER_INSP2_PALLET) | R8 |
-| R8 | g (COGIDA_INSP2) | R9 |
+| R2 | j (MOVER_INSP1_PALLET) | R7 |
+| R7 | t (DEJADA_PALLET) | R2 |
+| R2 | b (MOVER_INSP1_DESC) | R8 |
+| R8 | u (DEJADA_DESC) | R2 |
+| R2 | g (MOVER_INSP2_PALLET) | R9 |
 | R9 | t (DEJADA_PALLET) | R2 |
 | R2 | f (MOVER_INSP2_DESC) | R10 |
-| R10 | g (COGIDA_INSP2) | R11 |
-| R11 | u (DEJADA_DESC) | R2 |
-| R1 | e (ERROR) | R12 |
-| R3 | e (ERROR) | R12 |
-| R4 | e (ERROR) | R12 |
-| R5 | e (ERROR) | R12 |
-| R6 | e (ERROR) | R12 |
-| R7 | e (ERROR) | R12 |
-| R8 | e (ERROR) | R12 |
-| R9 | e (ERROR) | R12 |
-| R10 | e (ERROR) | R12 |
-| R11 | e (ERROR) | R12 |
-| R12 | i (INICIAR_ROBOT) | R1 |
+| R10 | u (DEJADA_DESC) | R2 |
+| R1 | e (ERROR) | R11 |
+| R3 | e (ERROR) | R11 |
+| R4 | e (ERROR) | R11 |
+| R5 | e (ERROR) | R11 |
+| R6 | e (ERROR) | R11 |
+| R7 | e (ERROR) | R11 |
+| R8 | e (ERROR) | R11 |
+| R9 | e (ERROR) | R11 |
+| R10 | e (ERROR) | R11 |
+| R11 | i (INICIAR) | R1 |
 
-Fichero JFLAP: `2_robot.jff` · 13 estados, 15 símbolos, 28 transiciones.
+Fichero JFLAP: `2_robot.jff` · 12 estados, 14 símbolos, 27 transiciones.
 
-## G_I1 · INSPECCIÓN 1: DETECTOR DE METALES (>= 7 s)
+## G_I1 · PUESTO DE INSPECCIÓN 1 (metales >= 7 s + calidad aleatoria)
 
-**X** = {I0, I1, I2, I3} · **E** = {s, q, r, y, z} · **x0** = I0 · **Xm** = {I0}
+**X** = {I0, I1, I2, I3, I4} · **E** = {i, m, j, b, q, y, z} · **x0** = I0 · **Xm** = {I0}
 
-![3_inspeccion_metal](diagramas/estados_3_inspeccion_metal.png)
+![3_inspeccion1](diagramas/estados_3_inspeccion1.png)
 
 | Estado | Nombre | Significado | Salidas (Moore) |
 |---|---|---|---|
-| I0 (inicial) (marcado) | LIBRE | INSP1 vacía | LEDs OFF |
-| I1 | MIDIENDO | Pieza en INSP1: muestreo del detector durante >= 7 s | LED azul 1 |
-| I2 | SIN_METAL | Resultado: sin metal; espera a que el robot la recoja | LED verde 1 |
-| I3 | CON_METAL | Resultado: con metal; espera a que el robot la recoja | LED rojo 1 + pitido |
+| I0 (inicial) (marcado) | LIBRE | INSP1 vacío | LEDs OFF |
+| I1 | RESERVADO | El robot trae una pieza de la plataforma | LED azul 1 parpadea |
+| I2 | MIDIENDO | Pieza en INSP1: detector >= 7 s y sorteo de calidad | LED azul 1 |
+| I3 | VALIDA | Sin metal y calidad OK; espera al robot | LED verde 1 |
+| I4 | RECHAZADA | Con metal o fallo de calidad; espera al robot | LED rojo 1 + pitido |
 
 | Estado | Evento | Siguiente estado |
 |---|---|---|
-| I0 | q (DEJADA_INSP1) | I1 |
-| I1 | y (SIN_METAL) | I2 |
-| I1 | z (CON_METAL) | I3 |
-| I2 | r (COGIDA_INSP1) | I0 |
-| I3 | r (COGIDA_INSP1) | I0 |
-| I0 | s (START) | I0 |
-| I1 | s (START) | I0 |
-| I2 | s (START) | I0 |
-| I3 | s (START) | I0 |
+| I0 | m (MOVER_PLAT_INSP1) | I1 |
+| I1 | q (DEJADA_INSP1) | I2 |
+| I2 | y (INSP1_VALIDA) | I3 |
+| I2 | z (INSP1_RECHAZO) | I4 |
+| I3 | j (MOVER_INSP1_PALLET) | I0 |
+| I4 | b (MOVER_INSP1_DESC) | I0 |
+| I0 | i (INICIAR) | I0 |
+| I1 | i (INICIAR) | I0 |
+| I2 | i (INICIAR) | I0 |
+| I3 | i (INICIAR) | I0 |
+| I4 | i (INICIAR) | I0 |
 
-Fichero JFLAP: `3_inspeccion_metal.jff` · 4 estados, 5 símbolos, 9 transiciones.
+Fichero JFLAP: `3_inspeccion1.jff` · 5 estados, 7 símbolos, 11 transiciones.
 
-## G_I2 · INSPECCIÓN 2: CONTROL ALEATORIO DE CALIDAD
+## G_I2 · PUESTO DE INSPECCIÓN 2 (metales >= 7 s + calidad aleatoria)
 
-**X** = {Q0, Q1, Q2, Q3} · **E** = {s, a, g, k, v} · **x0** = Q0 · **Xm** = {Q0}
+**X** = {Q0, Q1, Q2, Q3, Q4} · **E** = {i, n, g, f, a, k, v} · **x0** = Q0 · **Xm** = {Q0}
 
-![4_inspeccion_calidad](diagramas/estados_4_inspeccion_calidad.png)
+![4_inspeccion2](diagramas/estados_4_inspeccion2.png)
 
 | Estado | Nombre | Significado | Salidas (Moore) |
 |---|---|---|---|
-| Q0 (inicial) (marcado) | LIBRE | INSP2 vacía | LEDs OFF |
-| Q1 | COMPROBANDO | Pieza en INSP2: sorteo del fallo de calidad (T_CALIDAD) | LED azul 2 |
-| Q2 | CALIDAD_OK | Supera el control; espera a que el robot la recoja | LED verde 2 |
-| Q3 | CALIDAD_NOK | No supera el control; espera a que el robot la recoja | LED rojo 2 + pitido |
+| Q0 (inicial) (marcado) | LIBRE | INSP2 vacío | LEDs OFF |
+| Q1 | RESERVADO | El robot trae una pieza de la plataforma | LED azul 2 parpadea |
+| Q2 | MIDIENDO | Pieza en INSP2: detector >= 7 s y sorteo de calidad | LED azul 2 |
+| Q3 | VALIDA | Sin metal y calidad OK; espera al robot | LED verde 2 |
+| Q4 | RECHAZADA | Con metal o fallo de calidad; espera al robot | LED rojo 2 + pitido |
 
 | Estado | Evento | Siguiente estado |
 |---|---|---|
-| Q0 | a (DEJADA_INSP2) | Q1 |
-| Q1 | k (CALIDAD_OK) | Q2 |
-| Q1 | v (CALIDAD_NOK) | Q3 |
-| Q2 | g (COGIDA_INSP2) | Q0 |
-| Q3 | g (COGIDA_INSP2) | Q0 |
-| Q0 | s (START) | Q0 |
-| Q1 | s (START) | Q0 |
-| Q2 | s (START) | Q0 |
-| Q3 | s (START) | Q0 |
+| Q0 | n (MOVER_PLAT_INSP2) | Q1 |
+| Q1 | a (DEJADA_INSP2) | Q2 |
+| Q2 | k (INSP2_VALIDA) | Q3 |
+| Q2 | v (INSP2_RECHAZO) | Q4 |
+| Q3 | g (MOVER_INSP2_PALLET) | Q0 |
+| Q4 | f (MOVER_INSP2_DESC) | Q0 |
+| Q0 | i (INICIAR) | Q0 |
+| Q1 | i (INICIAR) | Q0 |
+| Q2 | i (INICIAR) | Q0 |
+| Q3 | i (INICIAR) | Q0 |
+| Q4 | i (INICIAR) | Q0 |
 
-Fichero JFLAP: `4_inspeccion_calidad.jff` · 4 estados, 5 símbolos, 9 transiciones.
+Fichero JFLAP: `4_inspeccion2.jff` · 5 estados, 7 símbolos, 11 transiciones.
 
 ## G_P · PALLET SOBRE LA CINTA DE SALIDA (capacidad 3)
 
-**X** = {P0, P1, P2, P3, P4} · **E** = {c, t, w} · **x0** = P0 · **Xm** = {P0}
+**X** = {P0, P1, P2, P3, P4} · **E** = {c, j, g, t, w} · **x0** = P0 · **Xm** = {P0}
 
 ![5_pallet](diagramas/estados_5_pallet.png)
 
 | Estado | Nombre | Significado | Salidas (Moore) |
 |---|---|---|---|
-| P0 (inicial) (marcado) | VACIO | 0/3 piezas | — |
-| P1 | UNO | 1/3 piezas | — |
-| P2 | DOS | 2/3 piezas | — |
+| P0 (inicial) (marcado) | VACIO | 0/3 piezas: admite j / g | — |
+| P1 | UNO | 1/3 piezas: admite j / g | — |
+| P2 | DOS | 2/3 piezas: admite j / g | — |
 | P3 | EVACUANDO | 3/3: la cinta saca el pallet lleno durante 12 s | cinta ON · baliza PALLET |
 | P4 | SIN_PALLET | Se espera a que el operador ponga un pallet vacío | cinta OFF · baliza PALLET + pitido |
 
 | Estado | Evento | Siguiente estado |
 |---|---|---|
+| P0 | j (MOVER_INSP1_PALLET) | P0 |
+| P0 | g (MOVER_INSP2_PALLET) | P0 |
+| P1 | j (MOVER_INSP1_PALLET) | P1 |
+| P1 | g (MOVER_INSP2_PALLET) | P1 |
+| P2 | j (MOVER_INSP1_PALLET) | P2 |
+| P2 | g (MOVER_INSP2_PALLET) | P2 |
 | P0 | t (DEJADA_PALLET) | P1 |
 | P1 | t (DEJADA_PALLET) | P2 |
 | P2 | t (DEJADA_PALLET) | P3 |
 | P3 | w (PALLET_EVACUADO) | P4 |
 | P4 | c (PALLET_COLOCADO) | P0 |
 
-Fichero JFLAP: `5_pallet.jff` · 5 estados, 3 símbolos, 5 transiciones.
+Fichero JFLAP: `5_pallet.jff` · 5 estados, 5 símbolos, 11 transiciones.
 
 ## G_L · LOTES (objetivo: 2 pallets)
 
@@ -232,70 +245,50 @@ Fichero JFLAP: `5_pallet.jff` · 5 estados, 3 símbolos, 5 transiciones.
 
 Fichero JFLAP: `6_lotes.jff` · 3 estados, 1 símbolos, 3 transiciones.
 
-## G_C · COORDINADOR (sincronización de la celda)
+## G_C · COORDINADOR (modo de la celda)
 
-**X** = {C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12} · **E** = {s, x, h, o, e, q, a, t, u, y, z, k, v, l} · **x0** = C0 · **Xm** = {C2, C11}
+**X** = {C0, C1, C2, C3, C4} · **E** = {s, x, o, e, m, n, j, b, g, f} · **x0** = C0 · **Xm** = {C2, C3}
 
 ![7_coordinador](diagramas/estados_7_coordinador.png)
 
 | Estado | Nombre | Significado | Salidas (Moore) |
 |---|---|---|---|
 | C0 (inicial) | REPOSO | Celda apagada, se espera START | baliza OFF |
-| C1 | INICIANDO | Calibrando el robot | orden i · ámbar intermitente |
-| C2 (marcado) | ESPERA_PIEZA | Se espera una pieza en la plataforma | verde |
-| C3 | PLAT_A_INSP1 | El robot lleva la pieza a INSP1 | orden m |
-| C4 | INSPECCION_METAL | INSP1 mide metales (>= 7 s) | — |
-| C5 | INSP1_A_DESC | Pieza con metal al descarte | orden b · pitido |
-| C6 | INSP1_A_INSP2 | Pieza sin metal a INSP2 | orden n |
-| C7 | CONTROL_CALIDAD | INSP2 comprueba la calidad | — |
-| C8 | ESPERA_PALLET | Pieza conforme: se espera hueco en el pallet | — |
-| C9 | INSP2_A_PALLET | Pieza conforme al hueco libre del pallet | orden j,PALk |
-| C10 | INSP2_A_DESC | Pieza con fallo de calidad al descarte | orden f · pitido |
-| C11 (marcado) | PARADA | Parada ordenada (STOP) | rojo fijo |
-| C12 | FALLO | Fallo; se espera rearme con START | rojo intermitente + zumbador |
+| C1 | INICIANDO | Calibrando el robot y vaciando los puestos | orden i · ámbar intermitente |
+| C2 (marcado) | MARCHA | Se admiten las órdenes m n j b g f | verde (o PALLET) |
+| C3 (marcado) | PARADA | STOP: no se dan órdenes nuevas | rojo fijo |
+| C4 | FALLO | Fallo; se espera rearme con START | rojo intermitente + zumbador |
 
 | Estado | Evento | Siguiente estado |
 |---|---|---|
 | C0 | s (START) | C1 |
 | C1 | o (ROBOT_OK) | C2 |
-| C2 | h (HAY_PIEZA) | C3 |
-| C2 | x (STOP) | C11 |
-| C3 | q (DEJADA_INSP1) | C4 |
-| C4 | y (SIN_METAL) | C6 |
-| C4 | z (CON_METAL) | C5 |
-| C5 | u (DEJADA_DESC) | C2 |
-| C6 | a (DEJADA_INSP2) | C7 |
-| C7 | k (CALIDAD_OK) | C8 |
-| C7 | v (CALIDAD_NOK) | C10 |
-| C8 | l (HAY_HUECO) | C9 |
-| C9 | t (DEJADA_PALLET) | C2 |
-| C10 | u (DEJADA_DESC) | C2 |
-| C11 | s (START) | C2 |
-| C12 | s (START) | C1 |
-| C1 | e (ERROR) | C12 |
-| C2 | e (ERROR) | C12 |
-| C3 | e (ERROR) | C12 |
-| C4 | e (ERROR) | C12 |
-| C5 | e (ERROR) | C12 |
-| C6 | e (ERROR) | C12 |
-| C7 | e (ERROR) | C12 |
-| C8 | e (ERROR) | C12 |
-| C9 | e (ERROR) | C12 |
-| C10 | e (ERROR) | C12 |
+| C2 | m (MOVER_PLAT_INSP1) | C2 |
+| C2 | n (MOVER_PLAT_INSP2) | C2 |
+| C2 | j (MOVER_INSP1_PALLET) | C2 |
+| C2 | b (MOVER_INSP1_DESC) | C2 |
+| C2 | g (MOVER_INSP2_PALLET) | C2 |
+| C2 | f (MOVER_INSP2_DESC) | C2 |
+| C2 | x (STOP) | C3 |
+| C3 | s (START) | C2 |
+| C4 | s (START) | C1 |
+| C1 | e (ERROR) | C4 |
+| C2 | e (ERROR) | C4 |
+| C3 | e (ERROR) | C4 |
 
-Fichero JFLAP: `7_coordinador.jff` · 13 estados, 14 símbolos, 26 transiciones.
+Fichero JFLAP: `7_coordinador.jff` · 5 estados, 10 símbolos, 14 transiciones.
 
 ## 3. ¿DFA, NFA...? Clasificación
 
 | Autómata | Tipo | ¿Completo? | Estados que JFLAP fusionaría al minimizar | ¿Mínimo como máquina de Moore? |
 |---|---|---|---|---|
 | alimentador | DFA | No (parcial) | ninguno | Sí |
-| robot | DFA | No (parcial) | R0=R12 | Sí |
-| inspeccion_metal | DFA | No (parcial) | I2=I3 | Sí |
-| inspeccion_calidad | DFA | No (parcial) | Q2=Q3 | Sí |
+| robot | DFA | No (parcial) | R0=R11; R7=R9; R10=R8 | Sí |
+| inspeccion1 | DFA | No (parcial) | ninguno | Sí |
+| inspeccion2 | DFA | No (parcial) | ninguno | Sí |
 | pallet | DFA | No (parcial) | ninguno | Sí |
 | lotes | DFA | Sí | ninguno | Sí |
-| coordinador | DFA | No (parcial) | C0=C12; C10=C5 | Sí |
+| coordinador | DFA | No (parcial) | C0=C4 | Sí |
 
 - **Son DFA (AFD, autómatas finitos deterministas).** No hay transiciones λ y desde ningún estado salen dos flechas con la misma letra. Para cada estado y cada evento hay como mucho un siguiente estado. Lo comprueba `automatas_celda.py` y en JFLAP lo ves con *Test → Highlight Nondeterminism*, que no resalta nada.
 - **No son NFA ni NFA-λ.** Un NFA permite varias flechas con la misma letra o flechas λ. Una celda real no puede «estar en dos estados a la vez»: el programa tiene que saber siempre qué hacer. (Técnicamente todo DFA es un caso particular de NFA, pero aquí no hay ningún no determinismo).
@@ -305,14 +298,14 @@ Fichero JFLAP: `7_coordinador.jff` · 13 estados, 14 símbolos, 26 transiciones.
 - **Son máquinas de Moore** (DFA con salidas). Las luces y las órdenes dependen solo del estado, igual que en el semáforo (`LanzarAccionesEstado(Estado)`). Serían de Mealy si la salida dependiera de la transición.
 - **Lenguajes regulares.** No hace falta pila ni cinta: no son autómatas de pila ni máquinas de Turing.
 - **Minimización: ¡no la apliquéis a ciegas!** JFLAP minimiza el autómata como aceptador, sin mirar las salidas. Por eso fusionaría estados que solo se diferencian en ellas:
-  - R0 y R12 (anillo blanco / rojo);
-  - I2 e I3 (sin metal / con metal), y Q2 y Q3 (calidad OK / NOK);
-  - C0 y C12 (baliza apagada / fallo), y C5 y C10 (órdenes `b` / `f`).
+  - R0 y R11 (anillo blanco / rojo);
+  - R7 y R9, y R8 y R10 (llevar desde INSP1 o desde INSP2: mismas transiciones, distinto movimiento);
+  - C0 y C4 (baliza apagada / fallo).
   Como **máquinas de Moore todos son mínimos**: no sobra ningún estado.
 
 ## 4. JFLAP 7.1 paso a paso
 
-**A) Abrir los ficheros hechos:** *File → Open* → `6_coordinador.jff` (y los demás). Cada estado lleva su nombre (C2) y una etiqueta con el significado y las salidas.
+**A) Abrir los ficheros hechos:** *File → Open* → `7_coordinador.jff` (y los demás). Cada estado lleva su nombre (C2) y una etiqueta con el significado y las salidas.
 
 **B) Hacerlo a mano**:
 
@@ -345,57 +338,59 @@ Fichero JFLAP: `7_coordinador.jff` · 13 estados, 14 símbolos, 26 transiciones.
 
 | Cadena | Resultado esperado | Qué representa |
 |---|---|---|
-| `dp` | Accept | llega una pieza y el robot la coge |
-| `dpdp` | Accept | dos piezas seguidas |
-| `p` | Reject | el robot no puede coger si no hay pieza |
-| `d` | Reject | acaba con la pieza esperando (A1 no es final) |
-| `dpdpdpdpdpdpdpdp` | Accept | ejecución completa: 8 piezas (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
+| `dmp` | Accept | llega una pieza y el robot la lleva a INSP1 |
+| `dmpdnp` | Accept | dos piezas: la 1ª a INSP1 y la 2ª a INSP2 |
+| `dmi` | Accept | rearme con el robot yendo a por la pieza |
+| `mp` | Reject | no se puede ordenar recogerla si no hay pieza |
+| `dm` | Reject | acaba con el robot yendo a por la pieza (A2 no es final) |
+| `idmpdnpdmpdnpdmpdnpdmpdnp` | Accept | ejecución completa: 8 piezas en paralelo (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
 
 ### G_R · ROBOT NED2
 
 | Cadena | Resultado esperado | Qué representa |
 |---|---|---|
 | `iompq` | Accept | calibrar y llevar de la plataforma a INSP1 |
-| `iompqnrajgt` | Accept | pieza buena: PLAT, INSP1, INSP2, pallet |
-| `iompqbru` | Accept | pieza con metal: PLAT, INSP1, descarte |
-| `iompqnrafgu` | Accept | fallo de calidad: PLAT, INSP1, INSP2, descarte |
+| `iompqnpa` | Accept | INSP1 y, mientras mide, otra pieza a INSP2 |
+| `iompqjt` | Accept | pieza válida de INSP1 al pallet |
+| `iompqnpabugt` | Accept | INSP1 al cubo e INSP2 al pallet |
 | `iompeio` | Accept | falla al coger y se rearma |
 | `m` | Reject | no puede moverse sin calibrar |
 | `iomq` | Reject | no puede dejar en INSP1 sin haber cogido |
-| `iompqn` | Reject | acaba a medio movimiento (R5 no es final) |
-| `iompqnrajgtmpqbrumpqnrajgtmpqnrafgumpqnrajgtmpqnrajgtmpqnrajgtmpqnrajgt` | Accept | ejecución completa: 8 piezas (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
+| `iompqj` | Reject | acaba a medio movimiento (R7 no es final) |
+| `iompqnpajtmpqgtnpabumpqgtnpabumpqgtnpajtgt` | Accept | ejecución completa: 8 piezas en paralelo (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
 
-### G_I1 · INSPECCIÓN 1: DETECTOR DE METALES (>= 7 s)
-
-| Cadena | Resultado esperado | Qué representa |
-|---|---|---|
-| `qyr` | Accept | sin metal y retirada |
-| `qzr` | Accept | con metal y retirada |
-| `qs` | Accept | rearme a mitad de la medida |
-| `qr` | Reject | no se retira antes de tener resultado |
-| `qy` | Reject | acaba con la pieza sin retirar (I2 no es final) |
-| `sqyrqzrqyrqyrqyrqyrqyrqyr` | Accept | ejecución completa: 8 piezas (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
-
-### G_I2 · INSPECCIÓN 2: CONTROL ALEATORIO DE CALIDAD
+### G_I1 · PUESTO DE INSPECCIÓN 1 (metales >= 7 s + calidad aleatoria)
 
 | Cadena | Resultado esperado | Qué representa |
 |---|---|---|
-| `akg` | Accept | calidad OK y retirada |
-| `avg` | Accept | fallo de calidad y retirada |
-| `ag` | Reject | no se retira antes de tener resultado |
-| `ak` | Reject | acaba con la pieza sin retirar (Q2 no es final) |
-| `sakgakgavgakgakgakgakg` | Accept | ejecución completa: 8 piezas (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
+| `mqyj` | Accept | válida y al pallet |
+| `mqzb` | Accept | rechazada y al cubo |
+| `mqi` | Accept | rearme a mitad de la medida |
+| `mqyb` | Reject | una pieza válida no puede ir al cubo |
+| `mqj` | Reject | no se retira antes de tener resultado |
+| `mqy` | Reject | acaba con la pieza sin retirar (I3 no es final) |
+| `imqyjmqzbmqzbmqyj` | Accept | ejecución completa: 8 piezas en paralelo (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
+
+### G_I2 · PUESTO DE INSPECCIÓN 2 (metales >= 7 s + calidad aleatoria)
+
+| Cadena | Resultado esperado | Qué representa |
+|---|---|---|
+| `nakg` | Accept | válida y al pallet |
+| `navf` | Accept | rechazada y al cubo |
+| `nakf` | Reject | una pieza válida no puede ir al cubo |
+| `na` | Reject | acaba midiendo (Q2 no es final) |
+| `inakgnakgnakgnakg` | Accept | ejecución completa: 8 piezas en paralelo (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
 
 ### G_P · PALLET SOBRE LA CINTA DE SALIDA (capacidad 3)
 
 | Cadena | Resultado esperado | Qué representa |
 |---|---|---|
-| `tttwc` | Accept | se llena, la cinta lo saca y se pone otro |
-| `tttwctttwc` | Accept | dos pallets |
-| `tttt` | Reject | no cabe una 4ª pieza |
-| `tttc` | Reject | no se pone pallet antes de sacar el lleno |
-| `tttw` | Reject | acaba sin pallet en la cinta (P4 no es final) |
-| `tttwctttwc` | Accept | ejecución completa: 8 piezas (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
+| `jtjtjtwc` | Accept | se llena, la cinta lo saca y se pone otro |
+| `jtgtjtwcgtjtgtwc` | Accept | dos pallets con piezas de INSP1 e INSP2 |
+| `jtjtjtj` | Reject | no se manda una pieza al pallet lleno |
+| `jtjtjtc` | Reject | no se pone pallet antes de sacar el lleno |
+| `jtjtjtw` | Reject | acaba sin pallet en la cinta (P4 no es final) |
+| `jtgtgtwcgtjtgtwc` | Accept | ejecución completa: 8 piezas en paralelo (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
 
 ### G_L · LOTES (objetivo: 2 pallets)
 
@@ -404,26 +399,25 @@ Fichero JFLAP: `7_coordinador.jff` · 13 estados, 14 símbolos, 26 transiciones.
 | `ww` | Accept | objetivo: 2 pallets |
 | `www` | Accept | se puede seguir produciendo |
 | `w` | Reject | con 1 pallet no se ha cumplido el objetivo |
-| `ww` | Accept | ejecución completa: 8 piezas (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
+| `ww` | Accept | ejecución completa: 8 piezas en paralelo (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
 
-### G_C · COORDINADOR (sincronización de la celda)
+### G_C · COORDINADOR (modo de la celda)
 
 | Cadena | Resultado esperado | Qué representa |
 |---|---|---|
-| `sohqyaklt` | Accept | pieza buena al pallet |
-| `sohqzu` | Accept | pieza con metal al descarte |
-| `sohqyavu` | Accept | pieza con fallo de calidad al descarte |
-| `sohqyaklthqx` | Reject | STOP a mitad de ciclo no se atiende (se memoriza) |
-| `sohqyakltx` | Accept | STOP atendido al acabar el ciclo |
-| `sohqeso` | Accept | fallo, rearme y otra vez en marcha |
-| `sohqya` | Reject | acaba en el control de calidad (C7 no es final) |
-| `sohqk` | Reject | no hay control de calidad sin pasar por INSP2 |
-| `sohqyaklthqzuhqyaklthqyavuhqyaklthqyaklthqyaklthqyakltx` | Accept | ejecución completa: 8 piezas (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
+| `somnjb` | Accept | en marcha da órdenes al robot |
+| `somxs` | Accept | STOP y reanudar |
+| `soeso` | Accept | fallo, rearme y otra vez en marcha |
+| `somx` | Accept | acaba parada (C3 es final) |
+| `soxm` | Reject | con la celda parada no hay órdenes |
+| `sm` | Reject | no hay órdenes mientras se calibra |
+| `s` | Reject | acaba calibrando (C1 no es final) |
+| `somnjmgnbmgnbmgnjgx` | Accept | ejecución completa: 8 piezas en paralelo (1 con metal, 1 fallo de calidad), 2 pallets, STOP |
 
-La última cadena de cada tabla es la **misma ejecución de la celda** vista desde cada proceso. Es la traza global (8 piezas: 6 conformes, 1 con metal y 1 con fallo de calidad; 2 pallets y STOP) quedándose solo con las letras de ese autómata:
+La última cadena de cada tabla es la **misma ejecución de la celda** vista desde cada proceso. Es la traza global (8 piezas inspeccionadas en paralelo en INSP1 e INSP2: 6 válidas, 1 con metal y 1 con fallo de calidad; 2 pallets y STOP) quedándose solo con las letras de ese autómata:
 
 ```
-siodhmpqynrakljgtdhmpqzbrudhmpqynrakljgtdhmpqynravfgudhmpqynrakljgtwdhmpqynrakcljgtdhmpqynrakljgtdhmpqynrakljgtwcx
+siodmpqdnpadyjtmpqdkgtnpadzbumpqdkgtwcnpadzbumpqdkgtnpayjtkgtwcx
 ```
 
 ## 6. Del diagrama al programa (estructura del semáforo)

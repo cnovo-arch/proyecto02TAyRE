@@ -49,18 +49,18 @@ def diagramas_modulares():
         'main [label="main()\\nreal / --sim / --sin-arduinos", fillcolor="#FFF2CC"];',
         'det [label="detectar_arduinos()\\n\\"?\\" -> ID"]; consola [label="consola()\\nteclado"];',
         'bucle [label="Celda.bucle()\\ncola de mensajes + watchdog", fillcolor="#FFF2CC"];',
-        'recibir [label="_recibir()\\nmensaje -> evento\\n(d = nivel, x memorizado)"];',
+        'recibir [label="_recibir()\\nmensaje -> evento\\n(d = nivel)"];',
         'emitir [label="emitir()\\nBUS DE EVENTOS", fillcolor="#FFF2CC"];',
         'procesar [label="_procesar()\\ncomposición síncrona\\n+ reenvío"];',
-        'cond [label="_condiciones()\\nd, x, h, l"]; vig [label="_vigilar()\\ncinta 12 s -> w\\ntimeouts -> e"];',
+        'cond [label="_condiciones()\\nd + _politica()\\norden m n j b g f"]; vig [label="_vigilar()\\ncinta 12 s -> w\\ntimeouts -> e"];',
         'G [label="7 autómatas (modelos.py)\\nG_C G_A G_P G_L\\n+ copias G_R G_I1 G_I2", fillcolor="#E8F5E9"];',
-        'acc [label="salidas Moore\\n_coordinador_C0..C12  _pallet_P3/P4\\n_lotes_L2  _actualizar_luz()"];',
+        'acc [label="salidas Moore\\n_coordinador_C1..C4  _pallet_P3/P4\\n_lotes_L2  _actualizar_luz()"];',
         'prod [label="_registrar() / informe()\\nproduccion.csv"];',
         'er [label="EnlaceRobot (TCP)", fillcolor="#FCE4D6"]; es [label="EnlaceSerie x2 (USB)", fillcolor="#FCE4D6"];',
         'proto [label="protocolo.py\\ncodificar / decodificar", fillcolor="#EDEDED"];',
         'main -> det; main -> consola; main -> er; main -> es; main -> bucle;',
         'bucle -> recibir -> emitir; bucle -> vig -> emitir; emitir -> procesar -> G; emitir -> cond;',
-        'procesar -> acc; acc -> emitir [label="órdenes"]; acc -> er; acc -> es; procesar -> prod;',
+        'procesar -> acc; acc -> emitir [label="i"]; cond -> G [label="habilitado()"]; acc -> er; acc -> es; procesar -> prod;',
         'er -> bucle [label="hilo lector"]; es -> bucle [label="hilo lector"]; consola -> bucle;',
         'er -> proto; es -> proto;', '}']), "modular_supervisor.png")
     dot("\n".join(['digraph G {', 'rankdir=TB; labelloc=t; fontname="Helvetica"; fontsize=18;',
@@ -76,14 +76,15 @@ def diagramas_modulares():
         'trab -> ev -> G; drv -> pos; ens -> pos;', '}']), "modular_robot.png")
     for nombre, titulo, cuerpo in (
         ("inspeccion", "inspeccion.ino (Arduino 1)", [
-            'loop [label="loop()", fillcolor="#FFF2CC"]; lo [label="LeerOrden()\\nq r a g s  ?  PROB"];',
-            'lm [label="LeerMetal()\\nmuestreo cada 50 ms"];',
-            'tm [label="TransicionMetal()\\nINSP1: >= 7 s -> y / z", fillcolor="#E8F5E9"];',
-            'tc [label="TransicionCalidad()\\nINSP2: sorteo -> k / v", fillcolor="#E8F5E9"];',
-            'am [label="LanzarAccionesMetal()"]; ac [label="LanzarAccionesCalidad()"];',
-            'le [label="Leds()"]; en [label="Enviar()\\ny z k v", fillcolor="#EDEDED"];',
-            'loop -> lo; loop -> lm; loop -> tm; loop -> tc; loop -> am; loop -> ac;',
-            'am -> le; ac -> le; am -> en; ac -> en;']),
+            'loop [label="loop()", fillcolor="#FFF2CC"]; lo [label="LeerOrden()\\ni m n q a j b g f  ?  PROB"];',
+            'av [label="AvisoRobot()\\np j b g f = cerca · q a t u = lejos"];',
+            'mp [label="MedirPuesto(k)\\ncada 50 ms, solo con robot lejos\\n(detector único: atribuye la señal)"];',
+            'lm [label="LeerMetal(k)"]; oc [label="Ocupado(k)"];',
+            'tr [label="TransicionEstado(k)\\nINSP1 / INSP2: >= 7 s -> metal? sorteo?", fillcolor="#E8F5E9"];',
+            'la [label="LanzarAccionesEstado(k)"];',
+            'le [label="Leds(k)"]; en [label="Enviar()\\ny z,CAUSA k v,CAUSA", fillcolor="#EDEDED"];',
+            'loop -> lo; loop -> av; loop -> mp; loop -> tr; loop -> la; mp -> lm; mp -> oc;',
+            'la -> le; la -> en;']),
         ("panel", "panel.ino (Arduino 2)", [
             'loop [label="loop()", fillcolor="#FFF2CC"]; le [label="LeerEntradas()\\nantirrebote"];',
             'act [label="Activa()"]; es [label="EnviarSensor()\\nd,1 / d,0"]; lo [label="LeerOrden()\\nLUZ  PITIDO  ?"];',
@@ -104,30 +105,34 @@ def diagrama_comunicaciones():
         'ned [label="Ned2 + cinta de salida\\n(+ sensor IR si va al robot)"];',
         'a1 [label="Arduino 1\\ninspeccion.ino · G_I1 + G_I2", fillcolor="#E8F5E9"];',
         'a2 [label="Arduino 2\\npanel.ino · baliza", fillcolor="#E8F5E9"];',
-        'h1 [label="detector de metales\\n6 LEDs (INSP1 + INSP2)", fillcolor="#EDEDED"];',
+        'h1 [label="detector de metales (INSP1 + INSP2)\\n6 LEDs + zumbador", fillcolor="#EDEDED"];',
         'h2 [label="START STOP PALLET\\nsensor de la plataforma\\nbaliza + zumbador", fillcolor="#EDEDED"];',
-        'sup -> nodo [dir=both, label="TCP :5005\\nPC→ i m n b j f CINTA\\nROB→ o p q r a g t u e d"];',
+        'sup -> nodo [dir=both, label="TCP :5005\\nPC→ i m n j b g f CINTA\\nROB→ o p q a t u e d"];',
         'nodo -> ned [dir=both, label="pyniryo\\nTCP 40001"];',
-        'sup -> a1 [dir=both, label="USB 115200\\nPC→ q r a g s PROB ?\\nINS→ y z k v ID"];',
+        'sup -> a1 [dir=both, label="USB 115200\\nPC→ i m n q a j b g f p t u PROB ?\\nINS→ y z k v ID"];',
         'sup -> a2 [dir=both, label="USB 115200\\nPC→ LUZ PITIDO ?\\nPAN→ s x c d ID"];',
         'a1 -> h1; a2 -> h2;', '}']), "comunicaciones.png")
 
 
 def diagrama_secuencia():
-    """Rutina diagrama_secuencia: mensajes de un ciclo con pieza conforme."""
+    """Rutina diagrama_secuencia: mensajes de dos piezas inspeccionadas en paralelo."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    msgs = [("PAN", "PC", "d,1  (pieza en la plataforma)"), ("PC", "ROB", "m"),
-            ("ROB", "PC", "p  (cogida en PLAT)"), ("ROB", "PC", "q  (dejada en INSP1, robot en ESPERA)"),
-            ("PC", "INS", "q"), ("INS", "PC", "y   (sin metal, >= 7 s)"), ("PC", "ROB", "n"),
-            ("ROB", "PC", "r"), ("PC", "INS", "r"), ("ROB", "PC", "a  (dejada en INSP2)"), ("PC", "INS", "a"),
-            ("INS", "PC", "k   (calidad OK)"), ("PC", "ROB", "j,PAL1  (hay hueco: l)"), ("ROB", "PC", "g"),
-            ("PC", "INS", "g"), ("ROB", "PC", "t,PAL1")]
+    msgs = [("PAN", "PC", "d,1  (pieza 1 en la plataforma)"), ("PC", "ROB", "m"), ("PC", "INS", "m"),
+            ("ROB", "PC", "p  (cogida en PLAT)"), ("PC", "INS", "p  (robot cerca)"),
+            ("ROB", "PC", "q  (dejada en INSP1, robot en ESPERA)"), ("PC", "INS", "q  -> INSP1 mide 7 s"),
+            ("PAN", "PC", "d,1  (pieza 2 en la plataforma)"), ("PC", "ROB", "n  (INSP1 ocupado)"),
+            ("PC", "INS", "n"), ("ROB", "PC", "p"), ("PC", "INS", "p"),
+            ("ROB", "PC", "a  (dejada en INSP2)"), ("PC", "INS", "a  -> INSP2 mide 7 s"),
+            ("INS", "PC", "y   (INSP1 válida)"), ("PC", "ROB", "j,PAL1"), ("PC", "INS", "j,PAL1"),
+            ("ROB", "PC", "t,PAL1"), ("PC", "INS", "t  (robot lejos)"),
+            ("INS", "PC", "v,METAL   (INSP2 rechazada)"), ("PC", "ROB", "f"), ("PC", "INS", "f"),
+            ("ROB", "PC", "u  (soltada en el cubo)"), ("PC", "INS", "u")]
     xs = {"PAN": 1, "PC": 4, "ROB": 7, "INS": 10}
     nombres = {"PAN": "Arduino 2\nPANEL", "PC": "PC\nsupervisor", "ROB": "nodo Ned2", "INS": "Arduino 1\nINSPECCIÓN"}
     n = len(msgs)
-    fig, ax = plt.subplots(figsize=(12, 9))
+    fig, ax = plt.subplots(figsize=(12, 12))
     for k, x in xs.items():
         ax.plot([x, x], [0, n + 1], color="#7F7F7F", lw=1, ls="--")
         ax.text(x, n + 1.5, nombres[k], ha="center", fontsize=10, weight="bold",
@@ -140,7 +145,7 @@ def diagrama_secuencia():
     ax.set_xlim(0, 11)
     ax.set_ylim(0, n + 2.4)
     ax.axis("off")
-    ax.set_title("Secuencia de mensajes de un ciclo (pieza conforme)", fontsize=13)
+    ax.set_title("Secuencia de mensajes: dos piezas inspeccionadas en paralelo (INSP1 válida, INSP2 con metal)", fontsize=12)
     plt.tight_layout()
     plt.savefig(os.path.join(DIAG, "secuencia_ciclo.png"), dpi=170)
     plt.close(fig)
@@ -194,16 +199,20 @@ def especificacion():
          "## 1. Arquitectura: qué autómata se ejecuta en cada sitio", ""]
     L += tabla(["Autómata", "Proceso (rúbrica)", "Se ejecuta en", "Programa"],
                [("G_A", "Alimentador (plataforma + sensor IR)", "PC", "supervisor.py"),
-                ("G_I1", "Inspección 1: detector de metales (>= 7 s)", "Arduino 1", "arduino/inspeccion/inspeccion.ino"),
-                ("G_I2", "Inspección 2: control aleatorio de calidad", "Arduino 1", "arduino/inspeccion/inspeccion.ino"),
+                ("G_I1", "Puesto INSP1: metales (>= 7 s) + calidad aleatoria", "Arduino 1", "arduino/inspeccion/inspeccion.ino"),
+                ("G_I2", "Puesto INSP2: metales (>= 7 s) + calidad aleatoria", "Arduino 1", "arduino/inspeccion/inspeccion.ino"),
                 ("G_P", "Pallet (capacidad 3) sobre la cinta de salida", "PC (motor de la cinta a través del Ned2)", "supervisor.py"),
                 ("G_R", "Robot Ned2", "PC, proceso aparte", "nodo_ned2.py + robot_ned2.py"),
                 ("G_L", "Lotes (objetivo 2 pallets)", "PC", "supervisor.py"),
-                ("G_C", "Coordinador = sincronización de la celda", "PC", "supervisor.py"),
+                ("G_C", "Coordinador = modo de la celda (marcha / parada / fallo)", "PC", "supervisor.py"),
                 ("baliza", "Señales luminosas / sonoras y pulsadores", "Arduino 2", "arduino/panel/panel.ino")])
     L += ["", "**Sincronización:** `supervisor.py` aplica cada evento a todos los autómatas que lo tienen en su "
-          "alfabeto (composición síncrona) y reenvía al Arduino 1 y al robot los eventos que son entradas suyas. "
-          "Las salidas de los estados (Moore) generan las órdenes.", "",
+          "alfabeto (composición síncrona) y reenvía al Arduino 1 y al robot los eventos que son entradas suyas.", "",
+          "**Control supervisor:** las órdenes del robot (`m n j b g f`) son eventos controlables. Una orden solo es "
+          "posible si todos los autómatas que la tienen en su alfabeto la admiten (por ejemplo, `j` exige pieza "
+          "válida en INSP1, robot libre, celda en marcha y hueco en el pallet). Entre las posibles, `_politica()` "
+          "elige: 1) sacar el resultado más antiguo (pallet o cubo), 2) cargar INSP1, 3) cargar INSP2. Así las dos "
+          "inspecciones trabajan en paralelo y el robot nunca espera al sensor IR si tiene una pieza que recoger.", "",
           "## 2. Autómatas G = (X, E, f, x0, Xm)", ""]
     for A in modelos.AUTOMATAS:
         L += ["### %s" % A["titulo"], "",
@@ -224,27 +233,26 @@ def especificacion():
     L += tabla(["Sentido", "Mensaje", "Significado"], [
         ("PC→ROB", "`i`", "Calibrar, activar la cinta e ir a ESPERA"), ("ROB→PC", "`o`", "Robot listo"),
         ("PC→ROB", "`m`", "Llevar la pieza de la plataforma a INSP1"),
-        ("ROB→PC", "`p`", "Cogida en la plataforma"), ("ROB→PC", "`q`", "Dejada en INSP1 y robot en ESPERA"),
-        ("PC→ROB", "`n`", "Llevar la pieza sin metal de INSP1 a INSP2"),
-        ("PC→ROB", "`b`", "Llevar la pieza con metal de INSP1 al descarte"),
-        ("ROB→PC", "`r`", "Cogida en INSP1"), ("ROB→PC", "`a`", "Dejada en INSP2 y robot en ESPERA"),
-        ("PC→ROB", "`j,PALk`", "Llevar la pieza conforme de INSP2 al hueco k del pallet"),
-        ("PC→ROB", "`f`", "Llevar la pieza con fallo de calidad de INSP2 al descarte"),
-        ("ROB→PC", "`g`", "Cogida en INSP2"), ("ROB→PC", "`t,PALk`", "Dejada en el pallet"),
-        ("ROB→PC", "`u`", "Soltada en el descarte"),
+        ("PC→ROB", "`n`", "Llevar la pieza de la plataforma a INSP2"),
+        ("ROB→PC", "`p`", "Cogida en la plataforma"),
+        ("ROB→PC", "`q` / `a`", "Dejada en INSP1 / INSP2 y robot en ESPERA"),
+        ("PC→ROB", "`j,PALk` / `g,PALk`", "Llevar la pieza válida de INSP1 / INSP2 al hueco k del pallet"),
+        ("PC→ROB", "`b` / `f`", "Llevar la pieza rechazada de INSP1 / INSP2 al cubo"),
+        ("ROB→PC", "`t,PALk`", "Dejada en el pallet"),
+        ("ROB→PC", "`u`", "Soltada en el cubo"),
         ("ROB→PC", "`e,<código>`", "Error: MOVIMIENTO, CALIBRACION, ESTADO_INCORRECTO..."),
         ("PC→ROB", "`CINTA,ON` / `CINTA,OFF`", "Cinta de salida: sacar el pallet lleno (12 s)"),
         ("ROB→PC", "`d,1` / `d,0`", "Sensor de la plataforma, solo si está conectado al Ned2"),
         ("PC→ROB", "`?`", "Identificación → `ID,ROBOT,<estado>`")])
     L += ["", "### 3.2 Supervisor ↔ Inspección (Arduino 1, USB 115200)", ""]
     L += tabla(["Sentido", "Mensaje", "Significado"], [
-        ("PC→INS", "`q`", "Hay pieza en INSP1: empieza la medida de metales (mínimo 7 s)"),
-        ("INS→PC", "`y` / `z`", "INSP1: sin metal / con metal"),
-        ("PC→INS", "`r`", "El robot ha retirado la pieza de INSP1"),
-        ("PC→INS", "`a`", "Hay pieza en INSP2: empieza el control de calidad"),
-        ("INS→PC", "`k` / `v`", "INSP2: calidad OK / fallo aleatorio de calidad"),
-        ("PC→INS", "`g`", "El robot ha retirado la pieza de INSP2"),
-        ("PC→INS", "`s`", "START / rearme: las dos posiciones vuelven a LIBRE"),
+        ("PC→INS", "`m` / `n`", "El robot trae una pieza a INSP1 / INSP2 (puesto RESERVADO, LED azul parpadea)"),
+        ("PC→INS", "`q` / `a`", "Pieza dejada en INSP1 / INSP2: empieza la medida (mínimo 7 s con el robot lejos)"),
+        ("INS→PC", "`y` / `k`", "INSP1 / INSP2: pieza válida (sin metal y calidad OK)"),
+        ("INS→PC", "`z,<causa>` / `v,<causa>`", "INSP1 / INSP2: pieza rechazada, causa METAL o CALIDAD"),
+        ("PC→INS", "`j` `b` / `g` `f`", "El robot se lleva la pieza de INSP1 / INSP2: el puesto vuelve a LIBRE"),
+        ("PC→INS", "`p` `t` `u`", "Avisos: el robot se acerca al detector (p, j, b, g, f) o se aleja (q, a, t, u)"),
+        ("PC→INS", "`i`", "Iniciar / rearme: los dos puestos vuelven a LIBRE"),
         ("PC→INS", "`PROB,<0..100>`", "% de fallos aleatorios de calidad"),
         ("PC→INS", "`?`", "Identificación → `ID,INSPECCION,<INSP1>/<INSP2>`")])
     L += ["", "### 3.3 Supervisor ↔ Panel (Arduino 2, USB 115200)", ""]

@@ -160,8 +160,8 @@ def esquema_protoboard():
         led(ax, "e%d" % an, "e%d" % (an + 1), colr, nom)
         resistencia(ax, "a%d" % (an + 1), "sup-:%d" % (an + 1), "")
         conectar(ax, a1[pin], "a%d" % an, 14.0, colores_cable[pin])
-    ax.text(5, 7.05, "INSP1 (metales)", ha="center", fontsize=6.5, weight="bold")
-    ax.text(14, 7.05, "INSP2 (calidad)", ha="center", fontsize=6.5, weight="bold")
+    ax.text(5, 7.05, "INSP1", ha="center", fontsize=6.5, weight="bold")
+    ax.text(14, 7.05, "INSP2", ha="center", fontsize=6.5, weight="bold")
     zumbador(ax, "e20", "e23")
     conectar(ax, a1["D12"], "a20", 14.0, "#9467BD")
     cable(ax, [hueco("a23"), hueco("sup-:23")], "#111111", 1.8)
@@ -206,7 +206,7 @@ def esquema_protoboard():
     ax.text(33, 19.85, "Columnas 1-30: Arduino 1 (inspección)  ·  columnas 32-63: Arduino 2 (panel)  ·  "
             "raíles +5V SEPARADOS  ·  raíles GND unidos", ha="center", fontsize=10)
     nota = ("1. LED: pata LARGA (+) en la columna del cable que viene del pin; la corta, a la resistencia de 220 Ω, y la resistencia al raíl GND.\n"
-            "   Arduino 1: AZ1/VE1/RO1 = INSP1 (midiendo / sin metal / con metal) · AZ2/VE2/RO2 = INSP2 (comprobando / calidad OK / NOK).\n"
+            "   Arduino 1: AZ/VE/RO 1 = INSP1 · AZ/VE/RO 2 = INSP2 (azul = midiendo, verde = válida, rojo = rechazada).\n"
             "2. Zumbador ACTIVO (suena con 5 V): pata + (larga) a la columna del pin. Si es pasivo no sonará con este programa.\n"
             "3. Pulsadores 6x6: a caballo de la ranura central. Pata de abajo-izquierda -> pin (fila j); pata de arriba-derecha -> GND (fila a).\n"
             "   Sin resistencias: el programa activa INPUT_PULLUP.\n"

@@ -2,73 +2,88 @@
 	<type>fa</type>
 	<automaton>
 		<!--The list of states.-->
-		<state id="0" name="Q0">
+		<state id="0" name="I0">
 			<x>229.6</x>
-			<y>358.7</y>
+			<y>374.0</y>
 			<label>LIBRE / LEDs OFF</label>
 			<initial/>
 			<final/>
 		</state>
-		<state id="1" name="Q1">
-			<x>500.6</x>
-			<y>358.7</y>
-			<label>COMPROBANDO / LED azul 2</label>
+		<state id="1" name="I1">
+			<x>536.1</x>
+			<y>440.6</y>
+			<label>RESERVADO / LED azul 1 parpadea</label>
 		</state>
-		<state id="2" name="Q2">
-			<x>817.0</x>
+		<state id="2" name="I2">
+			<x>838.9</x>
+			<y>324.0</y>
+			<label>MIDIENDO / LED azul 1</label>
+		</state>
+		<state id="3" name="I3">
+			<x>1131.8</x>
 			<y>192.0</y>
-			<label>CALIDAD_OK / LED verde 2</label>
+			<label>VALIDA / LED verde 1</label>
 		</state>
-		<state id="3" name="Q3">
-			<x>817.0</x>
-			<y>510.1</y>
-			<label>CALIDAD_NOK / LED rojo 2 + pitido</label>
+		<state id="4" name="I4">
+			<x>1131.8</x>
+			<y>578.1</y>
+			<label>RECHAZADA / LED rojo 1 + pitido</label>
 		</state>
 		<!--The list of transitions.-->
 		<transition>
 			<from>0</from>
 			<to>1</to>
-			<read>a</read>
+			<read>m</read>
 		</transition>
 		<transition>
 			<from>1</from>
 			<to>2</to>
-			<read>k</read>
-		</transition>
-		<transition>
-			<from>1</from>
-			<to>3</to>
-			<read>v</read>
+			<read>q</read>
 		</transition>
 		<transition>
 			<from>2</from>
-			<to>0</to>
-			<read>g</read>
+			<to>3</to>
+			<read>y</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>4</to>
+			<read>z</read>
 		</transition>
 		<transition>
 			<from>3</from>
 			<to>0</to>
-			<read>g</read>
+			<read>j</read>
+		</transition>
+		<transition>
+			<from>4</from>
+			<to>0</to>
+			<read>b</read>
 		</transition>
 		<transition>
 			<from>0</from>
 			<to>0</to>
-			<read>s</read>
+			<read>i</read>
 		</transition>
 		<transition>
 			<from>1</from>
 			<to>0</to>
-			<read>s</read>
+			<read>i</read>
 		</transition>
 		<transition>
 			<from>2</from>
 			<to>0</to>
-			<read>s</read>
+			<read>i</read>
 		</transition>
 		<transition>
 			<from>3</from>
 			<to>0</to>
-			<read>s</read>
+			<read>i</read>
+		</transition>
+		<transition>
+			<from>4</from>
+			<to>0</to>
+			<read>i</read>
 		</transition>
 	</automaton>
 </structure>

@@ -12,8 +12,9 @@
    - Si <código> es UNA LETRA MINÚSCULA, es un EVENTO del alfabeto de los
      autómatas (modelos.EVENTOS), la misma letra que en JFLAP.
        ej.  "m"            PC -> robot   : llevar la pieza de la plataforma a INSP1
-            "j,PAL2"       PC -> robot   : llevar la pieza de INSP2 al hueco 2 del pallet
-            "z"            insp. -> PC   : INSP1 ha detectado metal (tras >= 7 s)
+            "j,PAL2"       PC -> robot   : llevar la pieza válida de INSP1 al hueco 2 del pallet
+            "z,METAL"      insp. -> PC   : INSP1 rechaza la pieza: metal (tras >= 7 s)
+            "v,CALIDAD"    insp. -> PC   : INSP2 rechaza la pieza: fallo aleatorio de calidad
             "d,1"          panel -> PC   : sensor de la plataforma activo
    - Si <código> es una PALABRA EN MAYÚSCULAS, es una orden auxiliar que no
      es un evento de ningún autómata (actuadores, consultas):
@@ -41,6 +42,9 @@ NODOS = ("ROBOT", "INSPECCION", "PANEL")
 # Lugares de la celda (posiciones.json)
 PLAT, INSP1, INSP2, DESC, ESPERA = "PLAT", "INSP1", "INSP2", "DESC", "ESPERA"
 PALLET = ("PAL1", "PAL2", "PAL3")
+
+# Causas de rechazo (dato de z / v)
+CAUSA_METAL, CAUSA_CALIDAD = "METAL", "CALIDAD"
 
 # Códigos de error
 ERR_MOVIMIENTO = "MOVIMIENTO"

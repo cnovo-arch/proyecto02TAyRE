@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 
 import automatas_celda as M
 
-CALIDADES = ["OK", "METAL", "OK", "CALIDAD", "OK", "OK", "OK", "OK"]
+CALIDADES = ["OK", "OK", "METAL", "OK", "CALIDAD", "OK", "OK", "OK"]
 
 
 def mosaico(rutas, salida, ancho=2400):
@@ -65,8 +65,8 @@ def documento(traza):
          "Generado por `generar_doc_estados.py` a partir de `automatas_celda.py`. Los ficheros `.jff` de esta "
          "carpeta se abren directamente con **JFLAP 7.1**.", "",
          "## 1. Método: cómo se hace el diagrama de estados de un proceso", "",
-         "1. **Divide la celda en procesos**, uno por componente de la rúbrica: alimentador, robot, inspección y "
-         "pallet. Añade el **coordinador**, que es la sincronización, y los lotes para el objetivo de 2 pallets.",
+         "1. **Divide la celda en procesos**, uno por componente de la rúbrica: alimentador, robot, los dos puestos "
+         "de inspección y pallet. Añade el **coordinador**, que es la sincronización, y los lotes para el objetivo de 2 pallets.",
          "2. **Eventos de cada proceso.** Son lo que le llega: sensores, pulsadores, órdenes del coordinador y "
          "condiciones de tiempo (por ejemplo, «t ≥ 7 s», como `EventoTiempo` en el semáforo). Asigna **una letra a cada "
          "evento**, porque JFLAP lee caracteres.",
@@ -85,21 +85,30 @@ def documento(traza):
          "   - Si no tienen límite (piezas descartadas), son **variables** del programa. Como estados harían falta "
          "infinitos y ya no sería un autómata finito.", "",
          "### Cómo se sincronizan los procesos", "",
-         "- Las **salidas del coordinador** son órdenes (`i m n b j f`), y cada una es un **evento de entrada** del robot.",
-         "- Las **respuestas del robot** (`o p q r a g t u e`) son entradas del coordinador y de los demás procesos:",
-         "  - `p` vacía la plataforma;",
-         "  - `q` y `a` ponen en marcha INSP1 e INSP2;",
-         "  - `r` y `g` las liberan;",
-         "  - `t` suma una pieza al pallet.",
-         "- Hay **eventos de condición**, que se calculan leyendo el estado de otro autómata:",
-         "  - `h` = hay pieza en la plataforma;",
-         "  - `l` = hay pallet y le queda hueco.",
+         "- **Composición síncrona.** Cada letra se aplica a la vez a todos los autómatas que la tienen en su "
+         "alfabeto, y solo puede ocurrir si **todos** la admiten en su estado actual.",
+         "- **Órdenes controlables** (`m n j b g f`). Las da el supervisor, pero cada una necesita el permiso de "
+         "varios autómatas:",
+         "  - `m` (plataforma → INSP1): pieza en la plataforma (G_A en A1), robot libre (G_R en R2), INSP1 libre "
+         "(G_I1 en I0) y celda en marcha (G_C en C2);",
+         "  - `n` (plataforma → INSP2): igual, con INSP2 libre;",
+         "  - `j` / `g` (INSP1 / INSP2 → pallet): pieza VÁLIDA en ese puesto y **hueco en el pallet** (G_P en P0, P1 o "
+         "P2, que tienen un bucle `j`/`g`);",
+         "  - `b` / `f` (INSP1 / INSP2 → cubo): pieza RECHAZADA en ese puesto.",
+         "- **Política del supervisor.** Entre las órdenes posibles elige, por este orden: sacar el resultado más "
+         "antiguo y después cargar INSP1 y luego INSP2. Así, mientras INSP1 mide sus 7 s, si llega otra pieza va a INSP2, "
+         "y si no llega ninguna el robot recoge INSP1 en cuanto tiene resultado (no se queda esperando al sensor IR).",
+         "- **Respuestas del robot** (`o p q a t u e`): `p` vacía la plataforma; `q` y `a` ponen a medir INSP1 e "
+         "INSP2; `t` suma una pieza al pallet; `u` la suma a los descartes.",
+         "- **Resultados de los puestos** (`y z k v`): `z` y `v` llevan como dato la causa del rechazo "
+         "(`METAL` o `CALIDAD`), que el supervisor usa para el informe de descartados.",
          "- La **cinta es la salida de los pallets llenos**. Cuando el pallet se llena (P3), la cinta funciona 12 s; al "
          "terminar llega el evento `w` y el operador pone un pallet vacío y pulsa PALLET (`c`).",
-         "- **STOP** se memoriza y solo se atiende en C2, así que la celda para al acabar el ciclo. **START** (`s`) también "
-         "reinicia las dos posiciones de inspección al rearmar.",
-         "- **Optimización:** mientras la cinta saca el pallet lleno, la celda sigue trabajando. Solo una pieza conforme "
-         "espera en C8 hasta que hay pallet.", "",
+         "- **STOP** (`x`) deja la celda en PARADA: el robot acaba el movimiento que tenga y no recibe más órdenes; "
+         "los puestos terminan su medida. **START** (`s`) reanuda. Tras un FALLO, START rearma: se calibra el robot y "
+         "la orden `i` vacía los dos puestos.",
+         "- **Optimización:** mientras la cinta saca el pallet lleno o falta pallet, la celda sigue inspeccionando "
+         "(las piezas válidas esperan en su puesto y las rechazadas van al cubo).", "",
          "## 2. Alfabeto de eventos (común a todos los autómatas)", ""]
     L += tabla(["Letra", "Evento", "Significado", "Lo genera", "Lo usan"],
                [(e, n, d, o, ", ".join(A["clave"].split("_", 1)[1] for A in M.AUTOMATAS if e in M.alfabeto(A)))
@@ -146,12 +155,12 @@ def documento(traza):
           "- **Lenguajes regulares.** No hace falta pila ni cinta: no son autómatas de pila ni máquinas de Turing.",
           "- **Minimización: ¡no la apliquéis a ciegas!** JFLAP minimiza el autómata como aceptador, sin mirar las salidas. "
           "Por eso fusionaría estados que solo se diferencian en ellas:",
-          "  - R0 y R12 (anillo blanco / rojo);",
-          "  - I2 e I3 (sin metal / con metal), y Q2 y Q3 (calidad OK / NOK);",
-          "  - C0 y C12 (baliza apagada / fallo), y C5 y C10 (órdenes `b` / `f`).",
+          "  - R0 y R11 (anillo blanco / rojo);",
+          "  - R7 y R9, y R8 y R10 (llevar desde INSP1 o desde INSP2: mismas transiciones, distinto movimiento);",
+          "  - C0 y C4 (baliza apagada / fallo).",
           "  Como **máquinas de Moore todos son mínimos**: no sobra ningún estado.", "",
           "## 4. JFLAP 7.1 paso a paso", "",
-          "**A) Abrir los ficheros hechos:** *File → Open* → `6_coordinador.jff` (y los demás). Cada estado lleva "
+          "**A) Abrir los ficheros hechos:** *File → Open* → `7_coordinador.jff` (y los demás). Cada estado lleva "
           "su nombre (C2) y una etiqueta con el significado y las salidas.", "",
           "**B) Hacerlo a mano**:", "",
           "1. *File → New → Finite Automaton*.",
@@ -189,7 +198,8 @@ def documento(traza):
                    [("`%s`" % c, "Accept" if ok else "Reject", d) for c, d, ok in M.cadenas_prueba(A, traza)])
         L.append("")
     L += ["La última cadena de cada tabla es la **misma ejecución de la celda** vista desde cada proceso. Es la "
-          "traza global (8 piezas: 6 conformes, 1 con metal y 1 con fallo de calidad; 2 pallets y STOP) quedándose solo con las letras "
+          "traza global (8 piezas inspeccionadas en paralelo en INSP1 e INSP2: 6 válidas, 1 con metal y 1 con fallo de "
+          "calidad; 2 pallets y STOP) quedándose solo con las letras "
           "de ese autómata:", "", "```", traza, "```", "",
           "## 6. Del diagrama al programa (estructura del semáforo)", "",
           "Para cada autómata se escribe lo mismo que en el ejemplo del semáforo:", "",

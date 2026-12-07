@@ -3,16 +3,21 @@
 	<automaton>
 		<!--The list of states.-->
 		<state id="0" name="A0">
-			<x>310.2</x>
-			<y>178.3</y>
+			<x>202.1</x>
+			<y>351.9</y>
 			<label>VACIA</label>
 			<initial/>
 			<final/>
 		</state>
 		<state id="1" name="A1">
-			<x>525.2</x>
-			<y>178.3</y>
+			<x>417.1</x>
+			<y>238.0</y>
 			<label>CON_PIEZA</label>
+		</state>
+		<state id="2" name="A2">
+			<x>671.9</x>
+			<y>351.9</y>
+			<label>RECOGIENDO</label>
 		</state>
 		<!--The list of transitions.-->
 		<transition>
@@ -22,8 +27,33 @@
 		</transition>
 		<transition>
 			<from>1</from>
+			<to>2</to>
+			<read>m</read>
+		</transition>
+		<transition>
+			<from>1</from>
+			<to>2</to>
+			<read>n</read>
+		</transition>
+		<transition>
+			<from>2</from>
 			<to>0</to>
 			<read>p</read>
+		</transition>
+		<transition>
+			<from>0</from>
+			<to>0</to>
+			<read>i</read>
+		</transition>
+		<transition>
+			<from>1</from>
+			<to>1</to>
+			<read>i</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>0</to>
+			<read>i</read>
 		</transition>
 	</automaton>
 </structure>

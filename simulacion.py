@@ -2,12 +2,12 @@
 """
 ==============================================================================
  Módulo   : simulacion.py
- Propósito: Gemelo digital de la celda (layout v2) para probar sin hardware.
+ Propósito: Gemelo digital de la celda (v3, inspección en paralelo) para probar sin hardware.
               MundoSimulado        : plataforma, INSP1, INSP2, pallet sobre la
                                      cinta de salida y cubo de descarte
               RobotSimulado        : misma interfaz que robot_ned2.RobotNed2Real
-              ArduinoInspeccionSim : G_I1 (metales >= 7 s) y G_I2 (calidad)
-                                     igual que inspeccion.ino
+              ArduinoInspeccionSim : G_I1 y G_I2 (dos puestos: metales
+                                     >= 7 s + calidad) igual que inspeccion.ino
               ArduinoPanelSim      : pulsadores, baliza y sensor de la
                                      plataforma igual que panel.ino
 ==============================================================================
@@ -39,6 +39,7 @@ class MundoSimulado:
         self.pallet, self.hay_pallet = {}, True
         self.descarte, self.pallets_retirados = [], []
         self.motor = False
+        self.t_reponer = 0.3            # s que tarda el operador en poner la siguiente pieza
         self.al_cambiar_sensor = []
         self._n = 0
         self._lock = threading.RLock()
@@ -72,7 +73,7 @@ class MundoSimulado:
                     raise RuntimeError("SIM: no hay pieza en la plataforma")
                 pieza, self.plat = self.plat, None
                 self._avisar()
-                threading.Timer(0.3, self._reponer_seguro).start()   # el operador tarda en poner la siguiente
+                threading.Timer(self.t_reponer, self._reponer_seguro).start()   # el operador tarda en poner la siguiente
                 return pieza
             pieza = self.lugares.get(lugar)
             if pieza is None:
@@ -165,26 +166,33 @@ class ArduinoInspeccionSim:
     """
     --------------------------------------------------------------------------
     Clase    : ArduinoInspeccionSim
-    Propósito: Réplica de inspeccion.ino con sus dos autómatas:
-               G_I1 metales (q -> >= 7 s -> y / z) y G_I2 calidad (a -> sorteo
-               -> k / v). ciego=True: sin mundo; el metal lo dice el teclado.
+    Propósito: Réplica de inspeccion.ino: dos puestos (G_I1 y G_I2) que miden
+               el detector durante t_insp s de tiempo "limpio" y sortean el
+               fallo de calidad. Misma lógica que el Arduino:
+                 - con el robot cerca del detector (de p a q/a y de j/b/g/f
+                   a t/u) los puestos no cuentan tiempo ni muestras
+                 - detector_unico=True: un solo detector para los dos
+                   puestos; la señal se atribuye a la pieza más nueva y, si
+                   el otro puesto tiene una pieza con metal, se espera
+               ciego=True: sin mundo; el metal de cada pieza lo dice el teclado.
     --------------------------------------------------------------------------
     """
 
     nombre = "INSPECCION"
+    PUESTOS = {"1": ("inspeccion1", "m", "q", "y", "z", P.INSP1), "2": ("inspeccion2", "n", "a", "k", "v", P.INSP2)}
 
     def __init__(self, mundo, al_recibir, ciego=False, t_insp=config.SIM_T_INSPECCION,
-                 t_cal=config.SIM_T_CALIDAD, semilla=None, log=print):
+                 semilla=None, detector_unico=True, log=print):
         self.mundo, self.al_recibir, self.ciego, self.log = mundo, al_recibir, ciego, log
-        self.t_insp, self.t_cal = t_insp, t_cal
-        self.M = modelos.crear("inspeccion_metal", log=lambda *a: None)
-        self.Q = modelos.crear("inspeccion_calidad", log=lambda *a: None)
+        self.t_insp, self.detector_unico = t_insp, detector_unico
+        self.t_solo_min = t_insp * 0.5 / 7.0      # 0,5 s de cada 7 (igual que T_SOLO_MIN del .ino)
+        self.G = {k: modelos.crear(v[0], log=lambda *a: None) for k, v in self.PUESTOS.items()}
         self.prob = config.PROB_FALLO_CALIDAD
         self.rnd = random.Random(semilla)
         self.cola_ferroso = []
+        self.robot_cerca = False
+        self._p = {k: {} for k in self.PUESTOS}
         self._cola = queue.Queue()
-        self._t_m = self._t_q = None
-        self._fallo = False
         self._activo = False
 
     def abrir(self):
@@ -201,38 +209,81 @@ class ArduinoInspeccionSim:
     def _tx(self, codigo, *datos):
         self.al_recibir(P.decodificar(P.codificar(codigo, *datos)))
 
+    def _metal_en(self, k):
+        """Rutina _metal_en: lo que lee el detector del puesto k (o el único detector)."""
+        puestos = list(self.PUESTOS) if self.detector_unico else [k]
+        for kk in puestos:
+            if self.G[kk].estado[1] in "234":                 # hay pieza en el puesto
+                if self.ciego:
+                    if self._p[kk].get("ferroso"):
+                        return True
+                else:
+                    pieza = self.mundo.lugares[self.PUESTOS[kk][5]]
+                    if pieza and pieza["ferroso"]:
+                        return True
+        return False
+
+    def _orden(self, m):
+        """Rutina _orden: eventos y órdenes auxiliares que llegan del PC."""
+        c = m.codigo
+        if c == P.PROB and m.datos:
+            self.prob = int(m.datos[0])
+        elif c == P.CONSULTA:
+            self._tx(P.ID, "INSPECCION", "%s/%s" % (self.G["1"].estado, self.G["2"].estado))
+        elif c in "pjbgf":
+            self.robot_cerca = True
+        elif c in "qatu":
+            self.robot_cerca = False
+        for k, (_, _, dejada, _, _, _) in self.PUESTOS.items():
+            if c in self.G[k].alfabeto and self.G[k].transitar(c) and c == dejada:
+                self._p[k] = {"limpio": 0.0, "solo": 0.0, "muestras": 0, "metal": False,
+                              "llegada": time.time(),
+                              "ferroso": self.cola_ferroso.pop(0) if (self.ciego and self.cola_ferroso) else False}
+
+    def _medir(self, k, dt):
+        """Rutina _medir: un paso de muestreo del puesto k (misma lógica que MedirPuesto del .ino)."""
+        p, o = self._p[k], "2" if k == "1" else "1"
+        otro_ocupado = self.G[o].estado[1] in "234"
+        if self.robot_cerca:
+            return
+        contar = True
+        if self.detector_unico and otro_ocupado:
+            soy_mas_antigua = p["llegada"] < self._p[o]["llegada"]
+            if soy_mas_antigua and p["solo"] >= self.t_solo_min:
+                contar = False                         # la señal nueva es de la otra pieza
+            if not soy_mas_antigua and self._p[o]["metal"]:
+                return                                 # espero a que se lleven la de metal
+        p["limpio"] += dt
+        if not otro_ocupado:
+            p["solo"] += dt
+        if contar and self._metal_en(k):
+            p["muestras"] += 1
+            p["metal"] = p["muestras"] >= 3
+
     def _bucle(self):
-        """Rutina _bucle: equivalente a loop(): órdenes, temporizadores y resultados."""
+        """Rutina _bucle: equivalente a loop(): órdenes, muestreo y resultados."""
+        antes = time.time()
         while self._activo:
             try:
-                m = self._cola.get(timeout=0.01)
+                self._orden(self._cola.get(timeout=0.005))
             except queue.Empty:
-                m = None
-            if m:
-                c = m.codigo
-                if c == P.PROB and m.datos:
-                    self.prob = int(m.datos[0])
-                elif c == P.CONSULTA:
-                    self._tx(P.ID, "INSPECCION", "%s/%s" % (self.M.estado, self.Q.estado))
-                else:
-                    if c in self.M.alfabeto and self.M.transitar(c) == "I1":
-                        self._t_m = time.time()
-                    if c in self.Q.alfabeto and self.Q.transitar(c) == "Q1":
-                        self._t_q = time.time()
-                        self._fallo = self.rnd.randrange(100) < self.prob
-            if self.M.estado == "I1" and time.time() - self._t_m >= self.t_insp:
-                if self.ciego:
-                    metal = self.cola_ferroso.pop(0) if self.cola_ferroso else False
-                else:
-                    pieza = self.mundo.lugares[P.INSP1]
-                    metal = bool(pieza and pieza["ferroso"])
-                e = "z" if metal else "y"
-                self.M.transitar(e)
-                self._tx(e)
-            if self.Q.estado == "Q1" and time.time() - self._t_q >= self.t_cal:
-                e = "v" if self._fallo else "k"
-                self.Q.transitar(e)
-                self._tx(e)
+                pass
+            ahora = time.time()
+            dt, antes = ahora - antes, ahora
+            for k, (_, _, _, valida, rechazo, _) in self.PUESTOS.items():
+                if self.G[k].estado[1] != "2":
+                    continue
+                self._medir(k, dt)
+                if self._p[k]["limpio"] >= self.t_insp:
+                    if self._p[k]["metal"]:
+                        self.G[k].transitar(rechazo)
+                        self._tx(rechazo, P.CAUSA_METAL)
+                    elif self.rnd.randrange(100) < self.prob:
+                        self.G[k].transitar(rechazo)
+                        self._tx(rechazo, P.CAUSA_CALIDAD)
+                    else:
+                        self.G[k].transitar(valida)
+                        self._tx(valida)
 
 
 class ArduinoPanelSim:

@@ -32,8 +32,8 @@ def puntos():
     return {k: (v[0] * 100, v[1] * 100, v[2] * 100) for k, v in datos.items()}
 
 
-QUE_ES = {"PLAT": "Plataforma de alimentación (sensor IR)", "INSP1": "Sensor 1: detector de metales (>= 7 s)",
-          "INSP2": "Sensor 2: control aleatorio de calidad", "PAL1": "Hueco 1 del pallet (se llena primero)",
+QUE_ES = {"PLAT": "Plataforma de alimentación (sensor IR)", "INSP1": "Puesto 1: metales (>= 7 s) + calidad",
+          "INSP2": "Puesto 2: metales (>= 7 s) + calidad", "PAL1": "Hueco 1 del pallet (se llena primero)",
           "PAL2": "Hueco 2 del pallet", "PAL3": "Hueco 3 del pallet (junto al robot)",
           "DESC": "Cubo de descarte (soltar desde arriba)", "ESPERA": "Pose alta de espera"}
 PAPEL = (-20, 62, -31, 47)
@@ -117,14 +117,14 @@ def dibujar(ax):
             _r(ax, xt, xt + 2, yt - 1, yt + 1, fc="black", ec="none", zorder=4)
     _t(ax, 0, 43, "PALLET\n(se pone aquí,\nentre los topes)", fontsize=6.5)
 
-    # Caja del detector: INSP1 (metales) e INSP2 (calidad)
+    # Caja del detector: puestos INSP1 e INSP2 (los dos detectan metal)
     x1, y1, _ = P["INSP1"]
     x2, y2, _ = P["INSP2"]
     _r(ax, x1 - 6, x1 + 6, y2 - 6, y1 + 6, fc="#D9C3A5", ec="black", zorder=2)
     for (x, y), col in (((x1, y1), "#2E75B6"), ((x2, y2), "#2E75B6")):
         ax.add_patch(Circle((y, -x), 1.3, fc=col, ec="black", zorder=4))
     ax.add_patch(Circle((y1, -x1), 10, fill=False, ec="#7030A0", ls=(0, (2, 2)), lw=1, zorder=4))
-    _t(ax, x1 + 8.5, (y1 + y2) / 2, "CAJA DEL DETECTOR (tapa de cartón)\nsensor 1 = metales (dcha.) · sensor 2 = calidad (izda.)",
+    _t(ax, x1 + 8.5, (y1 + y2) / 2, "CAJA DEL DETECTOR (tapa de cartón)\npuesto 1 (dcha.) y puesto 2 (izda.) en paralelo",
        fontsize=6.5)
     _t(ax, x1 + 13, (y1 + y2) / 2, "círculo morado: ni metal ni pinza durante los 7 s", fontsize=6, color="#7030A0")
 

@@ -4,70 +4,30 @@
 		<!--The list of states.-->
 		<state id="0" name="C0">
 			<x>229.9</x>
-			<y>555.8</y>
+			<y>550.5</y>
 			<label>REPOSO / baliza OFF</label>
 			<initial/>
 		</state>
 		<state id="1" name="C1">
 			<x>520.5</x>
-			<y>555.8</y>
+			<y>550.5</y>
 			<label>INICIANDO / orden i; ambar intermitente</label>
 		</state>
 		<state id="2" name="C2">
-			<x>829.7</x>
-			<y>555.8</y>
-			<label>ESPERA_PIEZA / verde</label>
+			<x>853.3</x>
+			<y>360.2</y>
+			<label>MARCHA / verde (o PALLET)</label>
 			<final/>
 		</state>
 		<state id="3" name="C3">
-			<x>1104.7</x>
-			<y>555.8</y>
-			<label>PLAT_A_INSP1 / orden m</label>
-		</state>
-		<state id="4" name="C4">
-			<x>1368.1</x>
-			<y>561.4</y>
-			<label>INSPECCION_METAL</label>
-		</state>
-		<state id="5" name="C5">
-			<x>1633.5</x>
-			<y>766.9</y>
-			<label>INSP1_A_DESC / orden b; pitido</label>
-		</state>
-		<state id="6" name="C6">
-			<x>1633.5</x>
-			<y>562.8</y>
-			<label>INSP1_A_INSP2 / orden n</label>
-		</state>
-		<state id="7" name="C7">
-			<x>1886.2</x>
-			<y>671.1</y>
-			<label>CONTROL_CALIDAD</label>
-		</state>
-		<state id="8" name="C8">
-			<x>2138.9</x>
-			<y>739.2</y>
-			<label>ESPERA_PALLET</label>
-		</state>
-		<state id="9" name="C9">
-			<x>2408.2</x>
-			<y>976.7</y>
-			<label>INSP2_A_PALLET / orden j,PALk</label>
-		</state>
-		<state id="10" name="C10">
-			<x>2138.9</x>
-			<y>1135.0</y>
-			<label>INSP2_A_DESC / orden f; pitido</label>
-		</state>
-		<state id="11" name="C11">
-			<x>1104.7</x>
-			<y>255.8</y>
+			<x>1131.8</x>
+			<y>307.4</y>
 			<label>PARADA / rojo fijo</label>
 			<final/>
 		</state>
-		<state id="12" name="C12">
-			<x>2770.9</x>
-			<y>608.6</y>
+		<state id="4" name="C4">
+			<x>1474.5</x>
+			<y>494.9</y>
 			<label>FALLO / rojo intermitente + zumbador</label>
 		</state>
 		<!--The list of transitions.-->
@@ -83,122 +43,62 @@
 		</transition>
 		<transition>
 			<from>2</from>
-			<to>3</to>
-			<read>h</read>
+			<to>2</to>
+			<read>m</read>
 		</transition>
 		<transition>
 			<from>2</from>
-			<to>11</to>
+			<to>2</to>
+			<read>n</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>2</to>
+			<read>j</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>2</to>
+			<read>b</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>2</to>
+			<read>g</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>2</to>
+			<read>f</read>
+		</transition>
+		<transition>
+			<from>2</from>
+			<to>3</to>
 			<read>x</read>
 		</transition>
 		<transition>
 			<from>3</from>
-			<to>4</to>
-			<read>q</read>
-		</transition>
-		<transition>
-			<from>4</from>
-			<to>6</to>
-			<read>y</read>
-		</transition>
-		<transition>
-			<from>4</from>
-			<to>5</to>
-			<read>z</read>
-		</transition>
-		<transition>
-			<from>5</from>
-			<to>2</to>
-			<read>u</read>
-		</transition>
-		<transition>
-			<from>6</from>
-			<to>7</to>
-			<read>a</read>
-		</transition>
-		<transition>
-			<from>7</from>
-			<to>8</to>
-			<read>k</read>
-		</transition>
-		<transition>
-			<from>7</from>
-			<to>10</to>
-			<read>v</read>
-		</transition>
-		<transition>
-			<from>8</from>
-			<to>9</to>
-			<read>l</read>
-		</transition>
-		<transition>
-			<from>9</from>
-			<to>2</to>
-			<read>t</read>
-		</transition>
-		<transition>
-			<from>10</from>
-			<to>2</to>
-			<read>u</read>
-		</transition>
-		<transition>
-			<from>11</from>
 			<to>2</to>
 			<read>s</read>
 		</transition>
 		<transition>
-			<from>12</from>
+			<from>4</from>
 			<to>1</to>
 			<read>s</read>
 		</transition>
 		<transition>
 			<from>1</from>
-			<to>12</to>
+			<to>4</to>
 			<read>e</read>
 		</transition>
 		<transition>
 			<from>2</from>
-			<to>12</to>
+			<to>4</to>
 			<read>e</read>
 		</transition>
 		<transition>
 			<from>3</from>
-			<to>12</to>
-			<read>e</read>
-		</transition>
-		<transition>
-			<from>4</from>
-			<to>12</to>
-			<read>e</read>
-		</transition>
-		<transition>
-			<from>5</from>
-			<to>12</to>
-			<read>e</read>
-		</transition>
-		<transition>
-			<from>6</from>
-			<to>12</to>
-			<read>e</read>
-		</transition>
-		<transition>
-			<from>7</from>
-			<to>12</to>
-			<read>e</read>
-		</transition>
-		<transition>
-			<from>8</from>
-			<to>12</to>
-			<read>e</read>
-		</transition>
-		<transition>
-			<from>9</from>
-			<to>12</to>
-			<read>e</read>
-		</transition>
-		<transition>
-			<from>10</from>
-			<to>12</to>
+			<to>4</to>
 			<read>e</read>
 		</transition>
 	</automaton>

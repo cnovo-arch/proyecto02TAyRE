@@ -17,7 +17,7 @@ IR_A_ESPERA_TRAS = ("INSP1", "INSP2", "DESC")
 
 # --- Cinta transportadora = SALIDA DE PALLETS LLENOS (conectada al Ned2) -------
 CINTA_VELOCIDAD = 50                # % (1..100)
-CINTA_SENTIDO_ADELANTE = True       # cambiad a False si el pallet se aleja del operador
+CINTA_SENTIDO_ADELANTE = False      # invertida (v3). Si el pallet va hacia el lado contrario, poned True
 T_EVACUAR_PALLET = 12.0             # s que funciona la cinta para sacar el pallet lleno
 
 # --- Sensor de la plataforma de alimentación -----------------------------------
@@ -40,24 +40,18 @@ ARDUINO_PANEL_PUERTO = "AUTO"
 ARDUINO_BAUDIOS = 115200
 
 # --- Inspección -------------------------------------------------------------------
-PROB_FALLO_CALIDAD = 20             # % de piezas con fallo aleatorio de calidad (INSP2)
+PROB_FALLO_CALIDAD = 20             # % de piezas con fallo aleatorio de calidad (en los dos puestos)
 
-# --- Tiempos máximos (s) del coordinador (watchdog) -----------------------------
+# --- Tiempos máximos (s) del watchdog: si se superan -> evento e (FALLO) ----------
 TIMEOUTS = {
-    "C1": 120,      # calibración del robot
-    "C3": 60,       # plataforma -> INSP1
-    "C4": 15,       # detector de metales (dura >= 7 s)
-    "C5": 60,       # INSP1 -> descarte
-    "C6": 60,       # INSP1 -> INSP2
-    "C7": 15,       # control de calidad
-    "C9": 60,       # INSP2 -> pallet
-    "C10": 60,      # INSP2 -> descarte
+    "R1": 120,      # calibración del robot
+    "MOVIMIENTO": 60,  # cualquier orden del robot (R3..R10)
+    "MEDIDA": 60,   # un puesto en MIDIENDO (7 s + pausas mientras el robot está cerca)
 }
 
 # --- Simulación ---------------------------------------------------------------------
 SIM_T_MOVIMIENTO = 1.0              # s por cada pick o place simulado
 SIM_T_INSPECCION = 7.0              # s de la inspección de metales simulada
-SIM_T_CALIDAD = 2.0                 # s del control de calidad simulado
 SIM_T_CALIBRACION = 2.0
 
 # --- Registro ----------------------------------------------------------------------

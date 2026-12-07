@@ -2,63 +2,89 @@
 // Programa : inspeccion.ino            (ARDUINO 1 - ZONA DE INSPECCIÓN)
 // Proyecto : Celda robotizada OCEANIX S.A. "Inspección y empaque" - TAyRE
 //
-// Dos autómatas, uno por posición de la caja del detector, con la misma
-// estructura que el programa del semáforo (Estado, eventos,
-// TransicionEstado(), LanzarAccionesEstado()):
+// v3: DOS PUESTOS DE INSPECCIÓN EN PARALELO (INSP1 e INSP2). Cada puesto es
+// un autómata con la misma estructura que el programa del semáforo (Estado,
+// eventos, TransicionEstado(), LanzarAccionesEstado()):
 //
-//  INSP1 = DETECTOR DE METALES (jflap/3_inspeccion_metal.jff)
-//    Estados: LIBRE, MIDIENDO, SIN_METAL, CON_METAL
-//    q  (PC) pieza dejada en INSP1  -> MIDIENDO (>= 7 s muestreando el detector)
-//    y  (a PC) sin metal            z  (a PC) con metal
-//    r  (PC) el robot la ha cogido  -> LIBRE
+//   jflap/3_inspeccion1.jff  (INSP1)   y   jflap/4_inspeccion2.jff  (INSP2)
+//   Estados: LIBRE, RESERVADO, MIDIENDO, VALIDA, RECHAZADA
 //
-//  INSP2 = CONTROL ALEATORIO DE CALIDAD (jflap/4_inspeccion_calidad.jff)
-//    Estados: LIBRE, COMPROBANDO, CALIDAD_OK, CALIDAD_NOK
-//    a  (PC) pieza dejada en INSP2  -> COMPROBANDO (sorteo, DURACION_CALIDAD)
-//    k  (a PC) calidad OK           v  (a PC) fallo de calidad
-//    g  (PC) el robot la ha cogido  -> LIBRE
+//                    INSP1   INSP2
+//   reservar (PC)      m       n     el robot trae una pieza de la plataforma
+//   dejada   (PC)      q       a     -> MIDIENDO (>= 7 s de detector "limpio")
+//   válida   (a PC)    y       k     sin metal y calidad OK
+//   rechazo  (a PC)    z       v     z,METAL / z,CALIDAD   (v igual)
+//   a pallet (PC)      j       g     -> LIBRE (el robot se la lleva)
+//   a cubo   (PC)      b       f     -> LIBRE
+//   i (PC) = INICIAR / rearme: los dos puestos vuelven a LIBRE.
 //
-//  s (PC) = START / rearme: las dos posiciones vuelven a LIBRE.
-//  Auxiliares: "?" -> ID,INSPECCION,<EstadoMetal>/<EstadoCalidad>
-//              "PROB,<0..100>" -> % de fallos aleatorios de calidad
+// Avisos del PC (no cambian los estados): saber si el robot está cerca del
+// detector para NO medir mientras tanto (su brazo puede activar el detector):
+//   cerca : p (ha cogido en la plataforma y va hacia un puesto), j b g f
+//   lejos : q a (ya ha dejado la pieza y ha subido a ESPERA), t u
+//
+// DETECTOR_UNICO = true  -> un solo detector (una salida, D4) para los dos
+//   puestos. La señal se atribuye así:
+//    - si la pieza más antigua ya midió sola >= T_SOLO_MIN sin metal y llega
+//      otra al otro puesto, una señal nueva es de la pieza NUEVA;
+//    - si la pieza más antigua tiene METAL, la nueva espera (no cuenta
+//      tiempo) hasta que el robot se lleve la de metal, y luego mide limpio;
+//    - si no se puede saber (la antigua aún no había medido sola T_SOLO_MIN)
+//      se rechazan las dos: una pieza con metal NUNCA va al pallet.
+// DETECTOR_UNICO = false -> un detector por puesto (D4 = INSP1, D5 = INSP2).
+//
+// Auxiliares: "?" -> ID,INSPECCION,<Estado1>/<Estado2>
+//             "PROB,<0..100>" -> % de fallos aleatorios de calidad
 //
 // CONEXIONADO
-//   D4  salida del detector de metales (sensor 1)   -> FERROSO_ACTIVO_BAJO
-//   D9  LED azul 1  (midiendo)      D10 LED verde 1 (sin metal)   D11 LED rojo 1 (con metal)
-//   D6  LED azul 2  (comprobando)   D7  LED verde 2 (calidad OK)  D8  LED rojo 2 (calidad NOK)
-//   D12 zumbador                    (220 ohm en serie con cada LED)
+//   D4  salida del detector de metales (INSP1, o el único)  -> FERROSO_ACTIVO_BAJO
+//   D5  salida del 2º detector (INSP2), solo si DETECTOR_UNICO = false
+//   D9  LED azul 1   D10 LED verde 1   D11 LED rojo 1     (INSP1)
+//   D6  LED azul 2   D7  LED verde 2   D8  LED rojo 2     (INSP2)
+//   D12 zumbador     (220 ohm en serie con cada LED)
 //   ¡Si el detector funciona a 12-24 V, su salida va al Arduino a través de un
 //    divisor de tensión (10k/4k7) o un optoacoplador!
 //==============================================================================
 
 //Patillas
-const int SENSOR_METAL = 4;
-const int LED_AZUL1 = 9,  LED_VERDE1 = 10, LED_ROJO1 = 11;
-const int LED_AZUL2 = 6,  LED_VERDE2 = 7,  LED_ROJO2 = 8;
-const int ZUMBADOR  = 12;
+const int SENSOR_METAL[2] = {4, 5};
+const int LED_AZUL[2]  = {9, 6};
+const int LED_VERDE[2] = {10, 7};
+const int LED_ROJO[2]  = {11, 8};
+const int ZUMBADOR = 12;
 
 //Configuración
+const bool DETECTOR_UNICO      = true;          // un solo detector para los dos puestos
 const bool FERROSO_ACTIVO_BAJO = true;          // detector NPN: LOW = metal detectado
-const unsigned long DURACION_METAL   = 7000;    // ms (el enunciado exige >= 7 s)
-const unsigned long DURACION_CALIDAD = 3000;    // ms del control de calidad
+const unsigned long DURACION_MEDIDA  = 7000;    // ms de medida limpia (el enunciado exige >= 7 s)
+const unsigned long T_SOLO_MIN       = 500;     // ms midiendo sola (10 muestras) para "congelar" su resultado
 const unsigned long PERIODO_MUESTREO = 50;      // ms entre lecturas del detector
+const unsigned long T_ASENTAR        = 500;     // ms tras alejarse el robot antes de volver a medir
 const int MUESTRAS_PARA_METAL        = 3;       // lecturas con metal para dar "con metal"
 int ProbFalloCalidad = 20;                      // % de fallos aleatorios (orden PROB)
 
+//Letras de cada puesto: reservar, dejada, válida, rechazo, a pallet, a cubo
+const char EV_RESERVAR[2] = {'m', 'n'};
+const char EV_DEJADA[2]   = {'q', 'a'};
+const char EV_VALIDA[2]   = {'y', 'k'};
+const char EV_RECHAZO[2]  = {'z', 'v'};
+const char EV_PALLET[2]   = {'j', 'g'};
+const char EV_CUBO[2]     = {'b', 'f'};
+
 //Estados de los dos autómatas
-String EstadoMetal;
-String EstadoCalidad;
+String Estado[2];
 
 //Eventos
-char          EventoOrden;          // letra recibida del PC (0 si no ha llegado nada)
-unsigned long EventoTiempoMetal;    // ms desde que empezó el estado de INSP1
-unsigned long EventoTiempoCalidad;  // ms desde que empezó el estado de INSP2
+char EventoOrden;                   // letra recibida del PC (0 si no ha llegado nada)
+bool EventoMedidaAcabada[2];        // el puesto ha acumulado DURACION_MEDIDA ms limpios
 
 //Variables
-unsigned long TimeInicioMetal, TimeInicioCalidad, TimeUltimaMuestra, TimeFinPitido = 0;
-int  MuestrasMetal;
-bool HayMetal;
-bool FalloCalidad;
+unsigned long TiempoLimpio[2], TiempoSolo[2], Llegada[2];
+int  MuestrasMetal[2];
+bool HayMetal[2];
+String Causa[2];
+bool RobotCerca = false;
+unsigned long TimeRobotLejos = 0, TimeUltimaMuestra = 0, TimeFinPitido = 0, TimeParpadeo = 0;
 String LineaRecibida = "";
 
 //------------------------------------------------------------------------------
@@ -71,103 +97,106 @@ void Enviar(String Linea) {
 
 //------------------------------------------------------------------------------
 // Rutina   : LeerMetal
-// Propósito: Lectura instantánea del detector de metales.
+// Propósito: Lectura instantánea del detector que ve el puesto k.
 //------------------------------------------------------------------------------
-bool LeerMetal() {
-  int v = digitalRead(SENSOR_METAL);
+bool LeerMetal(int k) {
+  int v = digitalRead(SENSOR_METAL[DETECTOR_UNICO ? 0 : k]);
   return FERROSO_ACTIVO_BAJO ? (v == LOW) : (v == HIGH);
 }
 
 //------------------------------------------------------------------------------
+// Rutina   : Ocupado
+// Propósito: True si en el puesto k hay una pieza (midiendo o con resultado).
+//------------------------------------------------------------------------------
+bool Ocupado(int k) {
+  return Estado[k] == "MIDIENDO" || Estado[k] == "VALIDA" || Estado[k] == "RECHAZADA";
+}
+
+//------------------------------------------------------------------------------
 // Rutina   : Leds
-// Propósito: Enciende los tres LEDs de una posición (azul, verde, rojo).
+// Propósito: Enciende los tres LEDs del puesto k (azul, verde, rojo).
 //------------------------------------------------------------------------------
-void Leds(int azul, int verde, int rojo, int a, int v, int r) {
-  digitalWrite(azul, a);
-  digitalWrite(verde, v);
-  digitalWrite(rojo, r);
+void Leds(int k, int a, int v, int r) {
+  digitalWrite(LED_AZUL[k], a);
+  digitalWrite(LED_VERDE[k], v);
+  digitalWrite(LED_ROJO[k], r);
 }
 
-//==============================================================================
-//  INSP1 - DETECTOR DE METALES
-//==============================================================================
+//------------------------------------------------------------------------------
+// Rutina   : MedirPuesto
+// Propósito: Un paso de muestreo del puesto k (cada PERIODO_MUESTREO ms).
+//            Solo cuenta tiempo y muestras con el robot lejos. Con un solo
+//            detector y los dos puestos ocupados:
+//             - la pieza MÁS ANTIGUA nunca espera; si ya midió sola
+//               T_SOLO_MIN, su resultado de metal queda congelado
+//             - la pieza MÁS NUEVA espera si la otra tiene metal
+//            (así no hay bloqueos: la más antigua siempre termina)
+//------------------------------------------------------------------------------
+void MedirPuesto(int k, unsigned long Ahora) {
+  int o = 1 - k;
+  bool contar = true;
+  if (RobotCerca || Ahora < TimeRobotLejos) return;          // el brazo está junto al detector
+  if (DETECTOR_UNICO && Ocupado(o)) {
+    bool SoyMasAntigua = Llegada[k] < Llegada[o];
+    if (SoyMasAntigua && TiempoSolo[k] >= T_SOLO_MIN) contar = false;   // la señal nueva es de la otra
+    if (!SoyMasAntigua && HayMetal[o]) return;                          // espero a que se lleven la de metal
+  }
+  TiempoLimpio[k] += PERIODO_MUESTREO;
+  if (!Ocupado(o)) TiempoSolo[k] += PERIODO_MUESTREO;
+  if (contar && LeerMetal(k)) MuestrasMetal[k]++;
+  HayMetal[k] = MuestrasMetal[k] >= MUESTRAS_PARA_METAL;
+}
 
 //------------------------------------------------------------------------------
-// Rutina   : LanzarAccionesMetal
-// Propósito: Salidas al entrar en cada estado de INSP1.
+// Rutina   : LanzarAccionesEstado
+// Propósito: Salidas al entrar en cada estado del puesto k.
 //------------------------------------------------------------------------------
-void LanzarAccionesMetal(String Estado) {
-  if (Estado == "LIBRE") {
-    Leds(LED_AZUL1, LED_VERDE1, LED_ROJO1, LOW, LOW, LOW);
-  } else if (Estado == "MIDIENDO") {
-    Leds(LED_AZUL1, LED_VERDE1, LED_ROJO1, HIGH, LOW, LOW);
-    MuestrasMetal = 0;
-    HayMetal = false;
-    TimeUltimaMuestra = millis();
-  } else if (Estado == "SIN_METAL") {
-    Leds(LED_AZUL1, LED_VERDE1, LED_ROJO1, LOW, HIGH, LOW);
-    Enviar("y");
-  } else if (Estado == "CON_METAL") {
-    Leds(LED_AZUL1, LED_VERDE1, LED_ROJO1, LOW, LOW, HIGH);
-    Enviar("z");
+void LanzarAccionesEstado(int k, String Est) {
+  if (Est == "LIBRE") {
+    Leds(k, LOW, LOW, LOW);
+  } else if (Est == "RESERVADO") {
+    Leds(k, HIGH, LOW, LOW);                                   // parpadea en loop()
+  } else if (Est == "MIDIENDO") {
+    Leds(k, HIGH, LOW, LOW);
+    TiempoLimpio[k] = 0;
+    TiempoSolo[k] = 0;
+    MuestrasMetal[k] = 0;
+    HayMetal[k] = false;
+    Llegada[k] = millis();
+  } else if (Est == "VALIDA") {
+    Leds(k, LOW, HIGH, LOW);
+    Enviar(String(EV_VALIDA[k]));
+  } else if (Est == "RECHAZADA") {
+    Leds(k, LOW, LOW, HIGH);
+    Enviar(String(EV_RECHAZO[k]) + "," + Causa[k]);
     TimeFinPitido = millis() + 200;
   }
 }
 
 //------------------------------------------------------------------------------
-// Rutina   : TransicionMetal
-// Propósito: Función de transición de INSP1 (jflap/3_inspeccion_metal.jff).
+// Rutina   : TransicionEstado
+// Propósito: Función de transición del puesto k (jflap/3_inspeccion1.jff y
+//            jflap/4_inspeccion2.jff). Al acabar la medida decide metal y,
+//            si no hay metal, sortea el fallo aleatorio de calidad.
 //------------------------------------------------------------------------------
-String TransicionMetal(String EstadoActual, char EventoOrden, unsigned long EventoTiempo) {
-  if (EventoOrden == 's') return "LIBRE";                         // rearme
+String TransicionEstado(int k, String EstadoActual, char EventoOrden, bool EventoMedidaAcabada) {
+  if (EventoOrden == 'i') return "LIBRE";                      // iniciar / rearme
   if (EstadoActual == "LIBRE") {
-    if (EventoOrden == 'q') return "MIDIENDO";
+    if (EventoOrden == EV_RESERVAR[k]) return "RESERVADO";
+  } else if (EstadoActual == "RESERVADO") {
+    if (EventoOrden == EV_DEJADA[k]) return "MIDIENDO";
   } else if (EstadoActual == "MIDIENDO") {
-    if (EventoTiempo >= DURACION_METAL) return HayMetal ? "CON_METAL" : "SIN_METAL";
-  } else if (EstadoActual == "SIN_METAL" || EstadoActual == "CON_METAL") {
-    if (EventoOrden == 'r') return "LIBRE";
+    if (EventoMedidaAcabada) {
+      if (HayMetal[k]) { Causa[k] = "METAL"; return "RECHAZADA"; }
+      if (random(100) < ProbFalloCalidad) { Causa[k] = "CALIDAD"; return "RECHAZADA"; }
+      return "VALIDA";
+    }
+  } else if (EstadoActual == "VALIDA") {
+    if (EventoOrden == EV_PALLET[k]) return "LIBRE";
+  } else if (EstadoActual == "RECHAZADA") {
+    if (EventoOrden == EV_CUBO[k]) return "LIBRE";
   }
-  return EstadoActual;                                            // evento ignorado
-}
-
-//==============================================================================
-//  INSP2 - CONTROL ALEATORIO DE CALIDAD
-//==============================================================================
-
-//------------------------------------------------------------------------------
-// Rutina   : LanzarAccionesCalidad
-// Propósito: Salidas al entrar en cada estado de INSP2.
-//------------------------------------------------------------------------------
-void LanzarAccionesCalidad(String Estado) {
-  if (Estado == "LIBRE") {
-    Leds(LED_AZUL2, LED_VERDE2, LED_ROJO2, LOW, LOW, LOW);
-  } else if (Estado == "COMPROBANDO") {
-    Leds(LED_AZUL2, LED_VERDE2, LED_ROJO2, HIGH, LOW, LOW);
-    FalloCalidad = random(100) < ProbFalloCalidad;               // sorteo
-  } else if (Estado == "CALIDAD_OK") {
-    Leds(LED_AZUL2, LED_VERDE2, LED_ROJO2, LOW, HIGH, LOW);
-    Enviar("k");
-  } else if (Estado == "CALIDAD_NOK") {
-    Leds(LED_AZUL2, LED_VERDE2, LED_ROJO2, LOW, LOW, HIGH);
-    Enviar("v");
-    TimeFinPitido = millis() + 200;
-  }
-}
-
-//------------------------------------------------------------------------------
-// Rutina   : TransicionCalidad
-// Propósito: Función de transición de INSP2 (jflap/4_inspeccion_calidad.jff).
-//------------------------------------------------------------------------------
-String TransicionCalidad(String EstadoActual, char EventoOrden, unsigned long EventoTiempo) {
-  if (EventoOrden == 's') return "LIBRE";                         // rearme
-  if (EstadoActual == "LIBRE") {
-    if (EventoOrden == 'a') return "COMPROBANDO";
-  } else if (EstadoActual == "COMPROBANDO") {
-    if (EventoTiempo >= DURACION_CALIDAD) return FalloCalidad ? "CALIDAD_NOK" : "CALIDAD_OK";
-  } else if (EstadoActual == "CALIDAD_OK" || EstadoActual == "CALIDAD_NOK") {
-    if (EventoOrden == 'g') return "LIBRE";
-  }
-  return EstadoActual;
+  return EstadoActual;                                         // evento ignorado
 }
 
 //------------------------------------------------------------------------------
@@ -186,7 +215,7 @@ char LeerOrden() {
     String Linea = LineaRecibida;
     LineaRecibida = "";
     if (Linea == "?") {
-      Enviar(String("ID,INSPECCION,") + EstadoMetal + "/" + EstadoCalidad);
+      Enviar(String("ID,INSPECCION,") + Estado[0] + "/" + Estado[1]);
     } else if (Linea.startsWith("PROB,")) {
       ProbFalloCalidad = constrain((int)Linea.substring(5).toInt(), 0, 100);
     } else if (Linea.length() >= 1 && Linea[0] >= 'a' && Linea[0] <= 'z') {
@@ -196,55 +225,67 @@ char LeerOrden() {
   return 0;
 }
 
-// Inicialización: pines, semilla aleatoria y las dos posiciones en LIBRE.
-void setup() {
-  Serial.begin(115200);
-  pinMode(SENSOR_METAL, INPUT_PULLUP);
-  int salidas[] = {LED_AZUL1, LED_VERDE1, LED_ROJO1, LED_AZUL2, LED_VERDE2, LED_ROJO2, ZUMBADOR};
-  for (int i = 0; i < 7; i++) pinMode(salidas[i], OUTPUT);
-  randomSeed(analogRead(A5));          // A5 al aire: semilla aleatoria
-  EstadoMetal = "LIBRE";
-  EstadoCalidad = "LIBRE";
-  TimeInicioMetal = TimeInicioCalidad = millis();
-  LanzarAccionesMetal(EstadoMetal);
-  LanzarAccionesCalidad(EstadoCalidad);
-  Serial.println("# INSPECCION lista - INSP1 LIBRE / INSP2 LIBRE");
+//------------------------------------------------------------------------------
+// Rutina   : AvisoRobot
+// Propósito: Actualiza RobotCerca con los avisos del PC (p j b g f = cerca;
+//            q a t u = lejos, con T_ASENTAR ms de margen).
+//------------------------------------------------------------------------------
+void AvisoRobot(char Ev, unsigned long Ahora) {
+  if (Ev == 'p' || Ev == 'j' || Ev == 'b' || Ev == 'g' || Ev == 'f') RobotCerca = true;
+  if (Ev == 'q' || Ev == 'a' || Ev == 't' || Ev == 'u' || Ev == 'i') {
+    RobotCerca = false;
+    TimeRobotLejos = Ahora + T_ASENTAR;
+  }
 }
 
-// Bucle: lee eventos, muestrea el detector, transita los dos autómatas y lanza salidas.
+// Inicialización: pines, semilla aleatoria y los dos puestos en LIBRE.
+void setup() {
+  Serial.begin(115200);
+  pinMode(SENSOR_METAL[0], INPUT_PULLUP);
+  pinMode(SENSOR_METAL[1], INPUT_PULLUP);
+  for (int k = 0; k < 2; k++) {
+    pinMode(LED_AZUL[k], OUTPUT);
+    pinMode(LED_VERDE[k], OUTPUT);
+    pinMode(LED_ROJO[k], OUTPUT);
+    Estado[k] = "LIBRE";
+    LanzarAccionesEstado(k, Estado[k]);
+  }
+  pinMode(ZUMBADOR, OUTPUT);
+  randomSeed(analogRead(A5));          // A5 al aire: semilla aleatoria
+  Serial.println(DETECTOR_UNICO ? "# INSPECCION lista - 2 puestos, 1 detector (D4)"
+                                : "# INSPECCION lista - 2 puestos, 2 detectores (D4, D5)");
+}
+
+// Bucle: lee eventos, muestrea el detector, transita los dos puestos y lanza salidas.
 void loop() {
   unsigned long Ahora = millis();
 
   //Eventos
-  EventoOrden         = LeerOrden();
-  EventoTiempoMetal   = Ahora - TimeInicioMetal;
-  EventoTiempoCalidad = Ahora - TimeInicioCalidad;
-
-  //Muestreo del detector mientras INSP1 mide
-  if (EstadoMetal == "MIDIENDO" && Ahora - TimeUltimaMuestra >= PERIODO_MUESTREO) {
+  EventoOrden = LeerOrden();
+  AvisoRobot(EventoOrden, Ahora);
+  if (Ahora - TimeUltimaMuestra >= PERIODO_MUESTREO) {
     TimeUltimaMuestra = Ahora;
-    if (LeerMetal()) MuestrasMetal++;
-    HayMetal = MuestrasMetal >= MUESTRAS_PARA_METAL;
+    for (int k = 0; k < 2; k++)
+      if (Estado[k] == "MIDIENDO") MedirPuesto(k, Ahora);
+  }
+  for (int k = 0; k < 2; k++)
+    EventoMedidaAcabada[k] = (Estado[k] == "MIDIENDO" && TiempoLimpio[k] >= DURACION_MEDIDA);
+
+  //Transición de los dos puestos
+  for (int k = 0; k < 2; k++) {
+    String Nuevo = TransicionEstado(k, Estado[k], EventoOrden, EventoMedidaAcabada[k]);
+    if (Nuevo != Estado[k] || EventoOrden == 'i') {
+      Serial.println(String("# INSP") + (k + 1) + " " + Estado[k] + " -> " + Nuevo);
+      Estado[k] = Nuevo;
+      LanzarAccionesEstado(k, Estado[k]);
+    }
   }
 
-  //Transición de INSP1
-  String NuevoMetal = TransicionMetal(EstadoMetal, EventoOrden, EventoTiempoMetal);
-  if (NuevoMetal != EstadoMetal || EventoOrden == 's') {
-    Serial.println(String("# INSP1 ") + EstadoMetal + " -> " + NuevoMetal);
-    EstadoMetal = NuevoMetal;
-    TimeInicioMetal = Ahora;
-    LanzarAccionesMetal(EstadoMetal);
+  //Parpadeo del LED azul en RESERVADO y pitido corto de rechazo
+  if (Ahora - TimeParpadeo >= 250) {
+    TimeParpadeo = Ahora;
+    for (int k = 0; k < 2; k++)
+      if (Estado[k] == "RESERVADO") digitalWrite(LED_AZUL[k], !digitalRead(LED_AZUL[k]));
   }
-
-  //Transición de INSP2
-  String NuevoCalidad = TransicionCalidad(EstadoCalidad, EventoOrden, EventoTiempoCalidad);
-  if (NuevoCalidad != EstadoCalidad || EventoOrden == 's') {
-    Serial.println(String("# INSP2 ") + EstadoCalidad + " -> " + NuevoCalidad);
-    EstadoCalidad = NuevoCalidad;
-    TimeInicioCalidad = Ahora;
-    LanzarAccionesCalidad(EstadoCalidad);
-  }
-
-  //Pitido corto de rechazo
   digitalWrite(ZUMBADOR, Ahora < TimeFinPitido);
 }

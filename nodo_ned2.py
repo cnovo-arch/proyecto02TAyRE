@@ -10,16 +10,17 @@
  Órdenes que recibe                 Eventos que devuelve (al acabar cada fase)
    i              calibrar             o              listo (en ESPERA)
    m              PLAT  -> INSP1       p, q           cogida en PLAT, dejada en INSP1
-   n              INSP1 -> INSP2       r, a           cogida en INSP1, dejada en INSP2
-   b              INSP1 -> DESC        r, u           cogida en INSP1, soltada en DESC
-   j,PALk         INSP2 -> PALk        g, t,PALk      cogida en INSP2, dejada en el pallet
-   f              INSP2 -> DESC        g, u           cogida en INSP2, soltada en DESC
+   n              PLAT  -> INSP2       p, a           cogida en PLAT, dejada en INSP2
+   j,PALk         INSP1 -> PALk        t,PALk         dejada en el hueco k del pallet
+   b              INSP1 -> DESC        u              soltada en el cubo
+   g,PALk         INSP2 -> PALk        t,PALk         dejada en el hueco k del pallet
+   f              INSP2 -> DESC        u              soltada en el cubo
    CINTA,ON|OFF   motor de la cinta    d,1 / d,0      sensor de la plataforma (si va al Ned2)
    ?              identificación       e,<código>     error del robot
                                        ID,ROBOT,<estado>
 
  Uso:  python nodo_ned2.py            (robot real, IP en config.py)
-       python nodo_ned2.py --ip 169.254.200.200
+       python nodo_ned2.py --ip 10.10.10.10
 
  Diseño:
    hilo principal  -> servir() / _leer_cliente() / atender()
@@ -39,17 +40,20 @@ import config
 import modelos
 import protocolo as P
 
-COLOR_ESTADO = {"R0": (255, 255, 255), "R1": (255, 160, 0), "R2": (0, 255, 0), "R12": (255, 0, 0)}
+COLOR_ESTADO = {"R0": (255, 255, 255), "R1": (255, 160, 0), "R2": (0, 255, 0), "R11": (255, 0, 0)}
 
-# Orden -> fases (acción, lugar, evento al terminar). El lugar None = dato de la orden
+# Orden -> fases (acción, lugar, evento al terminar o None si esa fase no avisa).
+# El lugar None = dato de la orden (hueco del pallet PAL1..PAL3)
 ORDENES = {
     "i": [("iniciar", None, "o")],
     "m": [("coger", P.PLAT, "p"), ("dejar", P.INSP1, "q")],
-    "n": [("coger", P.INSP1, "r"), ("dejar", P.INSP2, "a")],
-    "b": [("coger", P.INSP1, "r"), ("dejar", P.DESC, "u")],
-    "j": [("coger", P.INSP2, "g"), ("dejar", None, "t")],
-    "f": [("coger", P.INSP2, "g"), ("dejar", P.DESC, "u")],
+    "n": [("coger", P.PLAT, "p"), ("dejar", P.INSP2, "a")],
+    "j": [("coger", P.INSP1, None), ("dejar", None, "t")],
+    "b": [("coger", P.INSP1, None), ("dejar", P.DESC, "u")],
+    "g": [("coger", P.INSP2, None), ("dejar", None, "t")],
+    "f": [("coger", P.INSP2, None), ("dejar", P.DESC, "u")],
 }
+CON_HUECO = ("j", "g")      # órdenes que llevan como dato el hueco del pallet
 
 
 class NodoNed2:
@@ -114,7 +118,7 @@ class NodoNed2:
             with self._lock_cinta:
                 self._cinta_pedida = bool(d) and d[0] == "ON"
         elif c in ORDENES:
-            if c == "j" and (not d or d[0] not in P.PALLET):
+            if c in CON_HUECO and (not d or d[0] not in P.PALLET):
                 self.enviar("e", P.ERR_ORDEN)
             elif self.G.acepta(c):
                 self.G.transitar(c)
@@ -152,8 +156,8 @@ class NodoNed2:
         ----------------------------------------------------------------------
         Rutina   : _fases
         Propósito: Descompone una orden en fases (acción, lugar, evento al
-                   terminar, datos del evento) según la tabla ORDENES. Cada
-                   fase es una transición de G_R.
+                   terminar, datos del evento) según la tabla ORDENES. Las
+                   fases con evento son transiciones de G_R.
         ----------------------------------------------------------------------
         """
         return [(acc, lugar or dato, ev, (dato,) if lugar is None else ())
@@ -186,7 +190,8 @@ class NodoNed2:
                         self.driver.dejar(lugar)
                         if lugar in config.IR_A_ESPERA_TRAS:
                             self.driver.ir_espera()
-                    self._evento(evento, *datos)
+                    if evento:
+                        self._evento(evento, *datos)
                     self._atender_cinta_y_sensor()
             except Exception as exc:  # noqa: BLE001  cualquier fallo del robot
                 self.log("  [ROB] ERROR: %s" % exc)

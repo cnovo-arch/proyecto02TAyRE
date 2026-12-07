@@ -25,17 +25,19 @@ Esquemas: `diagramas/cableado_protoboard.png` (los dos Arduino en la protoboard,
 | Componente | En la protoboard | Cable al Arduino 1 |
 |---|---|---|
 | Alimentación | Raíl + superior (col. 28) / raíl − superior (col. 30) | **5V** → raíl + · **GND** → raíl − |
-| LED azul 1 (INSP1 midiendo) | Pata **larga** en **e2**, corta en **e3**. Resistencia 220 Ω de **a3** al raíl − | **D9** → **a2** |
-| LED verde 1 (sin metal) | Larga en **e5**, corta en **e6**. 220 Ω de **a6** al raíl − | **D10** → **a5** |
-| LED rojo 1 (con metal) | Larga en **e8**, corta en **e9**. 220 Ω de **a9** al raíl − | **D11** → **a8** |
-| LED azul 2 (INSP2 comprobando) | Larga en **e11**, corta en **e12**. 220 Ω de **a12** al raíl − | **D6** → **a11** |
-| LED verde 2 (calidad OK) | Larga en **e14**, corta en **e15**. 220 Ω de **a15** al raíl − | **D7** → **a14** |
-| LED rojo 2 (calidad NOK) | Larga en **e17**, corta en **e18**. 220 Ω de **a18** al raíl − | **D8** → **a17** |
+| LED azul 1 (INSP1 reservado / midiendo) | Pata **larga** en **e2**, corta en **e3**. Resistencia 220 Ω de **a3** al raíl − | **D9** → **a2** |
+| LED verde 1 (INSP1 válida) | Larga en **e5**, corta en **e6**. 220 Ω de **a6** al raíl − | **D10** → **a5** |
+| LED rojo 1 (INSP1 rechazada) | Larga en **e8**, corta en **e9**. 220 Ω de **a9** al raíl − | **D11** → **a8** |
+| LED azul 2 (INSP2 reservado / midiendo) | Larga en **e11**, corta en **e12**. 220 Ω de **a12** al raíl − | **D6** → **a11** |
+| LED verde 2 (INSP2 válida) | Larga en **e14**, corta en **e15**. 220 Ω de **a15** al raíl − | **D7** → **a14** |
+| LED rojo 2 (INSP2 rechazada) | Larga en **e17**, corta en **e18**. 220 Ω de **a18** al raíl − | **D8** → **a17** |
 | Zumbador | Pata **+** en **e20**, − en **e23**. Cable de **a23** al raíl − | **D12** → **a20** |
 | Detector de metales: señal | Hilo de señal en **a25** | **D4** → **b25** |
 | Detector de metales: alimentación | Rojo → raíl + superior (col. 27), **solo si es de 5 V**. Negro/azul → raíl − (col. 26) | — |
 
 Colocad los LED de INSP1 cerca de la bobina 1 (derecha de la caja) y los de INSP2 cerca de la bobina 2 (izquierda): así se ve qué posición está trabajando.
+
+**Los dos puestos detectan metal.** Si vuestro detector tiene **una sola salida** (cable gris de 3 hilos), dejad `DETECTOR_UNICO = true` en `inspeccion.ino`: las dos bobinas van a la misma señal (D4) y el programa decide de qué pieza es el metal. Si tenéis **dos detectores con salida propia**, poned `DETECTOR_UNICO = false` y llevad la señal del segundo (INSP2) a **D5**, igual que la del primero (por ejemplo, hilo en **a24** y D5 en **b24**, con su divisor si hace falta).
 
 ### El detector de metales (cable gris de 3 hilos)
 1. **Identificad los hilos**: normalmente rojo = +, negro o azul = GND, y el tercero = señal. Si el kit trae instrucciones o etiqueta, seguidlas.
@@ -93,10 +95,10 @@ Con este diseño **no hay cables entre los Arduino y el Ned2**: los dos Arduino 
 3. Probad cada Arduino con `python consola_serie.py <PUERTO>`:
    - **Arduino 1:**
      - `?` → `ID,INSPECCION,LIBRE/LIBRE`;
-     - `q`: el LED azul 1 se enciende 7 s y llega `y` (sin metal); después `r`;
-     - repetid con metal sobre la bobina 1: llega `z`, se enciende el rojo 1 y pita; después `r`;
-     - `PROB,0` y `a`: el azul 2 se enciende 3 s y llega `k`; después `g`;
-     - `PROB,100` y `a`: llega `v` y se enciende el rojo 2; después `g`.
+     - `PROB,0`, `m` (el azul 1 parpadea) y `q`: el azul 1 queda fijo unos 7,5 s y llega `y`; se enciende el verde 1; después `j`;
+     - repetid con metal sobre la bobina 1: llega `z,METAL`, se enciende el rojo 1 y pita; después `b`;
+     - `n` y `a`: lo mismo en INSP2 (`k` o `v,METAL`); después `g` o `f`;
+     - `PROB,100`, `m` y `q` sin metal: llega `z,CALIDAD`; después `b`.
    - **Arduino 2:**
      - START, STOP y PALLET envían `s`, `x` y `c`;
      - poner una pieza en la plataforma envía `d,1`;
