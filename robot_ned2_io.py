@@ -38,8 +38,10 @@
    DISPONIBLE -orden-> OCUPADO -fin-> DISPONIBLE
    OCUPADO -fallo-> ERROR -111-> OCUPADO (rearme)
 
- Uso:  python robot_ned2_io.py            (IP de config.py)
+ Uso:  python robot_ned2_io.py            (IP de config.py; el pallet empieza vacío)
        python robot_ned2_io.py --ip 10.10.10.10
+       python robot_ned2_io.py --hueco 2  (si se relanza con el pallet a medias:
+                                           el Supervisor dice qué número poner)
 ==============================================================================
 """
 import argparse
@@ -102,11 +104,24 @@ class RobotCelda:
 
     # ----------------------------------------------------------- entradas/salidas
     def informar(self, estado):
-        """Rutina informar: escribe el estado externo en DO2 (bit 1) y DO1 (bit 0)."""
+        """
+        ----------------------------------------------------------------------
+        Rutina   : informar
+        Propósito: Escribe el estado externo en DO2 (bit 1) y DO1 (bit 0).
+                   Los dos pines no cambian a la vez: primero se BAJAN los que
+                   pasan a LOW y después se SUBEN los que pasan a HIGH, para
+                   que el estado intermedio sea siempre 00 y nunca 11 (ERROR).
+        ----------------------------------------------------------------------
+        """
         from pyniryo import PinID, PinState
         r = self.d.robot
-        r.digital_write(PinID.DO2, PinState.HIGH if estado & 2 else PinState.LOW)
-        r.digital_write(PinID.DO1, PinState.HIGH if estado & 1 else PinState.LOW)
+        bits = ((PinID.DO2, bool(estado & 2)), (PinID.DO1, bool(estado & 1)))
+        for pin, alto in bits:
+            if not alto:
+                r.digital_write(pin, PinState.LOW)
+        for pin, alto in bits:
+            if alto:
+                r.digital_write(pin, PinState.HIGH)
         if estado != self.estado:
             self.log("[NED2] Estado: %s" % NOMBRE_ESTADO[estado])
         self.estado = estado
@@ -277,11 +292,15 @@ def main():
     ap = argparse.ArgumentParser(description="Programa del Ned2 para la celda OCEANIX (órdenes por DI/DO)")
     ap.add_argument("--ip", default=config.NED2_IP)
     ap.add_argument("--sin-voz", action="store_true", help="no intentar hablar")
+    ap.add_argument("--hueco", type=int, choices=(1, 2, 3), default=1,
+                    help="siguiente hueco libre del pallet (1 = pallet vacío)")
     a = ap.parse_args()
     driver = RobotNed2Real(a.ip)
     print("Conectando con el Ned2 en %s ..." % a.ip)
     driver.conectar()
     celda = RobotCelda(driver, voz=config.VOZ and not a.sin_voz)
+    celda.hueco = a.hueco - 1
+    print("[NED2] Siguiente hueco del pallet: %s" % HUECOS[celda.hueco])
     try:
         celda.bucle()
     except KeyboardInterrupt:

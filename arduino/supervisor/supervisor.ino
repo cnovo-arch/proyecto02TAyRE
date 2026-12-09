@@ -85,6 +85,8 @@ const unsigned long T_MAX_CALIBRAR  = 120000UL;  // watchdog: calibración
 const unsigned long T_MAX_MOVIMIENTO = 60000UL;  // watchdog: una orden del robot
 const unsigned long T_MAX_MEDIDA    = 30000UL;   // watchdog: un puesto midiendo
 const unsigned long T_AVISO_ORDEN   = 5000UL;    // aviso si el robot no acepta una orden
+const unsigned long T_ESTABLE_ROBOT = 150UL;     // ms que debe mantenerse un estado del robot para aceptarlo
+const unsigned long T_ESTABLE_INICIANDO = 1500UL; // 00 aparece de paso al cambiar DO2 y DO1: solo vale si dura 1,5 s
 
 // Estados externos del robot (DO2 DO1)
 const int ROB_INICIANDO = 0, ROB_DISPONIBLE = 1, ROB_OCUPADO = 2, ROB_ERROR = 3;
@@ -549,7 +551,7 @@ void Captura_Operador()
   }
 }
 
-// Rutina: Captura_Robot - lee DO2 DO1 y sigue el protocolo de órdenes
+// Rutina: Captura_Robot - lee DO2 DO1 (estable 150 ms) y sigue el protocolo de órdenes
 void Captura_Robot()
 {
   if (OrdenEnCurso != 0 && !OrdenEscrita && EstRobot != ROB_OCUPADO) {
@@ -557,14 +559,24 @@ void Captura_Robot()
     OrdenEscrita = true;
     T_Orden = millis();
   }
+  static int Candidato = -1;                         // estado nuevo que aún no lleva T_ESTABLE_ROBOT ms
+  static unsigned long T_Candidato = 0;
   int E = Leer_Estado_Robot();
   if (E == EstRobot) {
+    Candidato = -1;
     if (OrdenEscrita && !OrdenAceptada && !AvisoOrdenDado && millis() - T_Orden > T_AVISO_ORDEN) {
       AvisoOrdenDado = true;
       Serial.println(F("   ?? El robot no acepta la orden: esta en marcha robot_ned2_io.py? (cables DI/DO y GND)"));
     }
     return;
   }
+  if (E != Candidato) {                              // el robot cambia DO2 y DO1 uno tras otro:
+    Candidato = E;                                   // se ignoran los estados de paso de unos ms
+    T_Candidato = millis();
+    return;
+  }
+  if (millis() - T_Candidato < (E == ROB_INICIANDO ? T_ESTABLE_INICIANDO : T_ESTABLE_ROBOT)) return;
+  Candidato = -1;
   int Anterior = EstRobot;
   EstRobot = E;
   Serial.print(F("   Robot: "));

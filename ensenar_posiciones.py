@@ -108,7 +108,7 @@ def probar(robot, solo_comprobar=False):
                sigue con el siguiente lugar en vez de abortar.
     --------------------------------------------------------------------------
     """
-    from pyniryo import PoseObject
+    from robot_ned2 import crear_pose
     datos = cargar()
     robot.calibrate_auto()
     robot.set_learning_mode(False)
@@ -120,8 +120,8 @@ def probar(robot, solo_comprobar=False):
             malos.append(nombre)
             continue
         x, y, z, r, p, w = datos[nombre]
-        ok_pose, motivo = alcanzable(robot, PoseObject(x, y, z, r, p, w))
-        encima = PoseObject(x, y, z + 0.05, r, p, w)
+        ok_pose, motivo = alcanzable(robot, crear_pose([x, y, z, r, p, w]))
+        encima = crear_pose([x, y, z + 0.05, r, p, w])
         ok_encima, motivo2 = alcanzable(robot, encima)
         print("\n[%s] pose: %s | 5 cm encima: %s" % (nombre, "OK" if ok_pose else "NO ALCANZABLE",
                                                      "OK" if ok_encima else "NO ALCANZABLE"))
@@ -140,7 +140,7 @@ def probar(robot, solo_comprobar=False):
             malos.append(nombre)
     if "ESPERA" in datos and "ESPERA" not in malos and not solo_comprobar:
         try:
-            (robot.move if hasattr(robot, "move") else robot.move_pose)(PoseObject(*datos["ESPERA"]))
+            (robot.move if hasattr(robot, "move") else robot.move_pose)(crear_pose(datos["ESPERA"]))
         except Exception:  # noqa: BLE001
             pass
     print("\nResumen: %s" % ("todas las poses OK" if not malos else "repetid " + " ".join(malos)))

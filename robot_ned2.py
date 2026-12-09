@@ -39,6 +39,27 @@ def cargar_posiciones(fichero=config.FICHERO_POSICIONES):
     return datos
 
 
+def crear_pose(v):
+    """
+    --------------------------------------------------------------------------
+    Rutina   : crear_pose
+    Propósito: PoseObject [x, y, z, roll, pitch, yaw] con el MISMO convenio con
+               el que get_pose() las devuelve (metadatos v1). En pyniryo >= 1.2
+               PoseObject usa por defecto el convenio v2, que gira la pinza: las
+               poses enseñadas saldrían "no alcanzables" o mal orientadas.
+    --------------------------------------------------------------------------
+    """
+    from pyniryo import PoseObject
+    try:
+        from pyniryo import PoseMetadata
+    except ImportError:
+        try:
+            from pyniryo.api.objects import PoseMetadata
+        except ImportError:                         # pyniryo antiguo: solo hay un convenio
+            return PoseObject(*v)
+    return PoseObject(*v, metadata=PoseMetadata.v1())
+
+
 class RobotNed2Real:
     """
     --------------------------------------------------------------------------
@@ -60,10 +81,9 @@ class RobotNed2Real:
 
     def _pose(self, lugar):
         """Rutina _pose: PoseObject del lugar enseñado."""
-        from pyniryo import PoseObject
         if lugar not in self.pos:
             raise KeyError("Falta la pose '%s' en %s (ensenar_posiciones.py)" % (lugar, config.FICHERO_POSICIONES))
-        return PoseObject(*self.pos[lugar])
+        return crear_pose(self.pos[lugar])
 
     def _mover(self, pose):
         """Rutina _mover: movimiento a una pose (API nueva 'move' o antigua 'move_pose')."""
