@@ -4,20 +4,21 @@ Generado por `generar_documentacion.py`. Los diagramas de estados, los ficheros 
 
 ## 1. Arquitectura: qué autómata se ejecuta en cada sitio
 
+Es la arquitectura Supervisor / Periférico de las prácticas 3 y 4: el **Arduino SUPERVISOR** es el maestro I2C y da las órdenes; el **Arduino PERIFÉRICO** hace la inspección; el **Ned2** recibe órdenes por cables (DI/DO) y su programa Python se ejecuta en el PC.
+
 | Autómata | Proceso (rúbrica) | Se ejecuta en | Programa |
 |---|---|---|---|
-| G_A | Alimentador (plataforma + sensor IR) | PC | supervisor.py |
-| G_I1 | Puesto INSP1: metales (>= 7 s) + calidad aleatoria | Arduino 1 | arduino/inspeccion/inspeccion.ino |
-| G_I2 | Puesto INSP2: metales (>= 7 s) + calidad aleatoria | Arduino 1 | arduino/inspeccion/inspeccion.ino |
-| G_P | Pallet (capacidad 3) sobre la cinta de salida | PC (motor de la cinta a través del Ned2) | supervisor.py |
-| G_R | Robot Ned2 | PC, proceso aparte | nodo_ned2.py + robot_ned2.py |
-| G_L | Lotes (objetivo 2 pallets) | PC | supervisor.py |
-| G_C | Coordinador = modo de la celda (marcha / parada / fallo) | PC | supervisor.py |
-| baliza | Señales luminosas / sonoras y pulsadores | Arduino 2 | arduino/panel/panel.ino |
+| G_A | Alimentador (plataforma + sensor IR) | Arduino SUPERVISOR | arduino/supervisor/supervisor.ino |
+| G_I1 | Puesto INSP1: metales (>= 7 s) + calidad aleatoria | Arduino PERIFÉRICO (copia en el Supervisor) | arduino/periferico/periferico.ino |
+| G_I2 | Puesto INSP2: metales (>= 7 s) + calidad aleatoria | Arduino PERIFÉRICO (copia en el Supervisor) | arduino/periferico/periferico.ino |
+| G_P | Pallet (3 huecos) sobre la cinta de salida | Arduino SUPERVISOR (la cinta la mueve el Ned2) | supervisor.ino + robot_ned2_io.py |
+| G_R | Robot Ned2 | PC (pyniryo) (copia en el Supervisor) | robot_ned2_io.py + robot_ned2.py |
+| G_L | Lotes (objetivo 2 pallets) | Arduino SUPERVISOR | supervisor.ino |
+| G_C | Coordinador = modo de la celda (marcha / parada / fallo) | Arduino SUPERVISOR | supervisor.ino |
 
-**Sincronización:** `supervisor.py` aplica cada evento a todos los autómatas que lo tienen en su alfabeto (composición síncrona) y reenvía al Arduino 1 y al robot los eventos que son entradas suyas.
+**Sincronización:** `Emitir()` del Supervisor aplica cada evento a todos los autómatas que lo tienen en su alfabeto (composición síncrona). Las copias de G_R, G_I1 y G_I2 se mantienen al día con lo que informan el robot (DO) y el periférico (I2C), y los eventos que son entradas del periférico se le envían por I2C.
 
-**Control supervisor:** las órdenes del robot (`m n j b g f`) son eventos controlables. Una orden solo es posible si todos los autómatas que la tienen en su alfabeto la admiten (por ejemplo, `j` exige pieza válida en INSP1, robot libre, celda en marcha y hueco en el pallet). Entre las posibles, `_politica()` elige: 1) sacar el resultado más antiguo (pallet o cubo), 2) cargar INSP1, 3) cargar INSP2. Así las dos inspecciones trabajan en paralelo y el robot nunca espera al sensor IR si tiene una pieza que recoger.
+**Control supervisor:** las órdenes del robot (`m n j b g f`) son eventos controlables. Una orden solo es posible si todos los autómatas que la tienen en su alfabeto la admiten (`Habilitado()`); por ejemplo, `j` exige pieza válida en INSP1, robot libre, celda en marcha y hueco en el pallet. Entre las posibles, `Politica()` elige: 1) sacar el resultado más antiguo, 2) cargar INSP1, 3) cargar INSP2.
 
 ## 2. Autómatas G = (X, E, f, x0, Xm)
 
@@ -229,54 +230,42 @@ X = {C0, C1, C2, C3, C4} · E = {s, x, o, e, m, n, j, b, g, f} · x0 = C0 · Xm 
 
 ## 3. Lenguaje de comunicación
 
-Una línea ASCII por mensaje: `<código>[,<dato>...]\n`.
+### 3.1 Supervisor ↔ Ned2 (cables DI/DO, comunicación paralela como en P04E02)
 
-- Si el código es **una letra minúscula**, es un **evento** del alfabeto: la misma letra que en los autómatas y en JFLAP.
-- Si es una **palabra en MAYÚSCULAS**, es una orden auxiliar.
-- Las líneas que empiezan por `#` son de depuración.
+| Bits | Sentido | Significado |
+|---|---|---|
+| DI3 DI2 DI1 = 000 | SUP→NED | Sin orden |
+| 001 / 010 | SUP→NED | m: plataforma → INSP1 / n: plataforma → INSP2 |
+| 011 / 100 | SUP→NED | j: INSP1 → hueco libre del pallet / b: INSP1 → cubo |
+| 101 / 110 | SUP→NED | g: INSP2 → hueco libre del pallet / f: INSP2 → cubo |
+| 111 | SUP→NED | i: calibrar / rearmar e ir a ESPERA |
+| DO2 DO1 = 00 | NED→SUP | INICIANDO (solo admite 111) |
+| 01 | NED→SUP | DISPONIBLE (admite órdenes) |
+| 10 | NED→SUP | OCUPADO (ejecutando) |
+| 11 | NED→SUP | ERROR (solo admite 111) |
+| DO3 | NED→SUP | Copia del sensor IR de Niryo (solo si se usa ese sensor) |
 
-### 3.1 Supervisor ↔ Robot Ned2 (TCP 127.0.0.1:5005, `nodo_ned2.py`)
+**Protocolo:** con el robot DISPONIBLE el Supervisor pone la orden; el robot la lee dos veces (50 ms) y pasa a OCUPADO; el Supervisor la retira (000); el robot termina, comprueba que ve 000 y vuelve a DISPONIBLE. El Supervisor convierte el fin de cada orden en sus eventos: `i`→`o`, `m`→`p q`, `n`→`p a`, `j`/`g`→`t`, `b`/`f`→`u`; y ERROR en `e`.
+
+### 3.2 Supervisor ↔ Periférico (I2C, dirección 8, como en P03E04 / P04E01)
 
 | Sentido | Mensaje | Significado |
 |---|---|---|
-| PC→ROB | `i` | Calibrar, activar la cinta e ir a ESPERA |
-| ROB→PC | `o` | Robot listo |
-| PC→ROB | `m` | Llevar la pieza de la plataforma a INSP1 |
-| PC→ROB | `n` | Llevar la pieza de la plataforma a INSP2 |
-| ROB→PC | `p` | Cogida en la plataforma |
-| ROB→PC | `q` / `a` | Dejada en INSP1 / INSP2 y robot en ESPERA |
-| PC→ROB | `j,PALk` / `g,PALk` | Llevar la pieza válida de INSP1 / INSP2 al hueco k del pallet |
-| PC→ROB | `b` / `f` | Llevar la pieza rechazada de INSP1 / INSP2 al cubo |
-| ROB→PC | `t,PALk` | Dejada en el pallet |
-| ROB→PC | `u` | Soltada en el cubo |
-| ROB→PC | `e,<código>` | Error: MOVIMIENTO, CALIBRACION, ESTADO_INCORRECTO... |
-| PC→ROB | `CINTA,ON` / `CINTA,OFF` | Cinta de salida: sacar el pallet lleno (12 s) |
-| ROB→PC | `d,1` / `d,0` | Sensor de la plataforma, solo si está conectado al Ned2 |
-| PC→ROB | `?` | Identificación → `ID,ROBOT,<estado>` |
+| SUP→PER | 1 byte `m` / `n` | El robot trae una pieza a INSP1 / INSP2 (RESERVADO) |
+| SUP→PER | 1 byte `q` / `a` | Pieza dejada: empiezan los 7 s de medida |
+| SUP→PER | 1 byte `j` `b` / `g` `f` | El robot se lleva la pieza de INSP1 / INSP2: el puesto queda LIBRE |
+| SUP→PER | 1 byte `i` | Iniciar / rearme: los dos puestos LIBRES |
+| SUP→PER | 2 bytes `P`, n | % de fallos aleatorios de calidad |
+| SUP←PER | requestFrom(8, 2) cada 100 ms | `y` / `k`: válida · `z` / `v` + causa `M` (metal) o `C` (calidad) · `0` nada nuevo |
 
-### 3.2 Supervisor ↔ Inspección (Arduino 1, USB 115200)
+### 3.3 Operador → Supervisor (Monitor Serie, 9600 baudios)
 
-| Sentido | Mensaje | Significado |
+| Tecla | Evento | Cuándo se admite |
 |---|---|---|
-| PC→INS | `m` / `n` | El robot trae una pieza a INSP1 / INSP2 (puesto RESERVADO, LED azul parpadea) |
-| PC→INS | `q` / `a` | Pieza dejada en INSP1 / INSP2: empieza la medida (mínimo 7 s con el robot lejos) |
-| INS→PC | `y` / `k` | INSP1 / INSP2: pieza válida (sin metal y calidad OK) |
-| INS→PC | `z,<causa>` / `v,<causa>` | INSP1 / INSP2: pieza rechazada, causa METAL o CALIDAD |
-| PC→INS | `j` `b` / `g` `f` | El robot se lleva la pieza de INSP1 / INSP2: el puesto vuelve a LIBRE |
-| PC→INS | `p` `t` `u` | Avisos: el robot se acerca al detector (p, j, b, g, f) o se aleja (q, a, t, u) |
-| PC→INS | `i` | Iniciar / rearme: los dos puestos vuelven a LIBRE |
-| PC→INS | `PROB,<0..100>` | % de fallos aleatorios de calidad |
-| PC→INS | `?` | Identificación → `ID,INSPECCION,<INSP1>/<INSP2>` |
-
-### 3.3 Supervisor ↔ Panel (Arduino 2, USB 115200)
-
-| Sentido | Mensaje | Significado |
-|---|---|---|
-| PAN→PC | `s` / `x` / `c` | Pulsadores START / STOP / PALLET cambiado |
-| PAN→PC | `d,1` / `d,0` | Sensor de la plataforma (al cambiar y cada segundo) |
-| PC→PAN | `LUZ,<modo>` | Baliza: OFF, ESPERA, MARCHA, PALLET, PARO, FALLO |
-| PC→PAN | `PITIDO` | Pitido corto (pieza rechazada) |
-| PC→PAN | `?` | Identificación → `ID,PANEL,<modo>` |
+| S | s START | C0 (marcha), C3 (reanudar), C4 (rearme) |
+| X | x STOP | C2 |
+| C | c PALLET colocado | P4 (la cinta ya ha sacado el pallet lleno) |
+| E | — | Muestra el estado y el informe |
 
 ![](diagramas/comunicaciones.png)
 
@@ -284,53 +273,81 @@ Una línea ASCII por mensaje: `<código>[,<dato>...]\n`.
 
 ## 4. Descripción de las rutinas (encabezados)
 
-### supervisor.py
+### arduino/supervisor/supervisor.ino
 
 | Rutina | Tipo | Descripción |
 |---|---|---|
-| Celda | clase | Bus de eventos + autómatas del PC + política de órdenes + acciones de cada estado. |
-| consola | rutina | Hilo de teclado. Hace de panel de pulsadores y, en simulación, pone piezas en la plataforma (1 sin metal, 2 con metal). |
-| montar_simulacion | rutina | Crea la celda simulada en este proceso: mundo, nodo del robot con robot simulado y los dos Arduinos simulados. ciego=True: solo se simulan los Arduinos (robot real). |
-| main | rutina | monta la celda (real, simulada o mixta) y arranca el bucle. |
-| recibir_de | rutina | devuelve un callback que encola los mensajes de 'origen'. |
-| robot_desconectado | rutina | perder el enlace con el robot es un fallo 'e'. |
-| bucle | rutina | Saca mensajes de la cola, los convierte en eventos y vigila los tiempos máximos (watchdog). |
-| _recibir | rutina | Interpreta un mensaje de un nodo: d,0\|1 -> valor del sensor de la plataforma (nivel) s / x -> START / STOP: solo si el coordinador los admite c -> PALLET: solo cuando la cinta ya ha sacado el lleno letra -> evento del alfabeto |
-| emitir | rutina | Encola un evento y procesa todos los pendientes (incluidos los que generen las acciones, las condiciones y la política) de uno en uno, para que cada evento sea atómico. |
-| habilitado | rutina | True si TODOS los autómatas con 'e' en su alfabeto lo admiten. |
-| _procesar | rutina | Composición síncrona de un evento: 1) transita en todos los autómatas que lo tienen 2) lo reenvía a los nodos remotos que lo usan 3) usa los datos del evento (contadores, resultados) 4) ejecuta las salidas de los estados en los que se entra |
-| _condiciones | rutina | Eventos que genera el PC cuando no queda nada pendiente: d : plataforma VACIA y sensor IR activo (nivel) orden del robot elegida por la política (si hay alguna) |
-| _politica | rutina | Elige la orden del robot entre las HABILITADAS en la composición (robot libre, celda en MARCHA, puesto y pallet en el estado adecuado): 1) sacar el resultado más antiguo: pallet (j/g) si es válida y hay hueco; cubo (b/f) si es rechazada 2) cargar INSP1 (m) y, si está ocupado, INSP2 (n) |
-| _datos_evento | rutina | usa los datos y el significado de algunos eventos. |
-| _enviar | rutina | orden auxiliar a un nodo (si está conectado). |
-| _luz | rutina | ordena el modo de la baliza al Arduino del panel. |
-| _vigilar | rutina | Temporizadores del PC: - fin de la evacuación del pallet (12 s) -> evento w - watchdog: calibración, movimiento del robot o medida de un puesto que duran más de config.TIMEOUTS -> evento e |
-| _actualizar_luz | rutina | Modo de la baliza según el coordinador y el pallet: FALLO > PARO > OFF/ESPERA > PALLET (cinta sacando el pallet o falta pallet) > MARCHA. Solo se envía si cambia. |
-| _coordinador_C1 | rutina | calibrar el robot y vaciar los puestos (orden i). |
-| _coordinador_C2 | rutina | el supervisor da órdenes en cuanto el robot queda libre. |
-| _coordinador_C3 | rutina | no se dan órdenes nuevas (el robot acaba la que tenga). |
-| _coordinador_C4 | rutina | se espera rearme con START. |
-| _pallet_P3 | rutina | P3 EVACUANDO: pallet lleno; la cinta lo saca durante T_EVACUAR_PALLET s. |
-| _pallet_P4 | rutina | P4 SIN_PALLET: cinta parada; el operador pone un pallet vacío y pulsa PALLET. |
-| _registrar | rutina | anota cada pieza terminada en produccion.csv. |
-| estado_celda | rutina | una línea con el estado de todos los autómatas. |
-| informe | rutina | Resumen del lote: pallets, empacados, DESCARTADOS (y causa), tiempo medio por pieza y productividad. |
-| terminar | rutina | detiene el bucle principal. |
+| setup | función | BLOQUE DE INICIALIZACIÓN |
+| loop | función | BLOQUE DE EJECUCIÓN |
+| F_Alimentador | función | G_A (plataforma + sensor IR) |
+| F_Robot | función | G_R (copia del estado del Ned2) |
+| F_Puesto | función | G_I1 (k = 0) y G_I2 (k = 1) |
+| F_Pallet | función | G_P (3 huecos; en P0..P2 hay hueco y se permiten j / g) |
+| F_Lotes | función | G_L (objetivo 2 pallets) |
+| F_Coordinador | función | G_C (modo de la celda) |
+| F_Transicion | función | llama a la función de transición del autómata k |
+| Habilitado | función | true si TODOS los autómatas que tienen 'e' lo admiten |
+| Encolar | función | añade un evento (y su dato) a la cola de pendientes |
+| Procesar_Cola | función | aplica los eventos de uno en uno; cuando no queda ninguno, mira las condiciones (d) y la política (órdenes del robot) |
+| Emitir | función | composición síncrona de un evento: 1) transita en todos los autómatas que lo tienen en su alfabeto 2) lo envía al periférico si es una entrada suya 3) usa sus datos (contadores, órdenes al robot) 4) ejecuta las acciones de los estados en los que se entra (Moore) |
+| Datos_Evento | función | lo que significa cada evento para los contadores y las órdenes que hay que dar al robot |
+| Acciones_Entrada | función | salidas de los estados (máquinas de Moore) |
+| Condiciones | función | eventos que se generan cuando no hay nada pendiente |
+| Politica | función | elige la orden del robot entre las HABILITADAS |
+| Captura_Operador | función | Monitor Serie (S X C E ?) y pulsadores opcionales |
+| Captura_Robot | función | lee DO2 DO1 y sigue el protocolo de órdenes |
+| Captura_Periferico | función | cada 100 ms pide 2 bytes al periférico |
+| Captura_Tiempos | función | fin de la cinta (w) y watchdog (e) |
+| Leer_Estado_Robot | función | DO2 DO1 -> 0..3. Dos lecturas iguales (P04E02) |
+| Leer_Sensor | función | true si hay pieza en la plataforma |
+| Escribir_Orden | función | número de 3 bits en DI3 DI2 DI1 |
+| Codigo_Orden | función | letra de la orden -> código de 3 bits |
+| Enviar_Periferico | función | 1 byte con el evento por I2C |
+| Enviar_Prob | función | % de fallos aleatorios de calidad al periférico |
+| Muestra_Transicion | función | "[ 12.3 s] m \| A1->A2 R2->R3 I0->I1 C2->C2" |
+| Muestra_Estado | función | estado de todos los autómatas en una línea |
+| Registrar | función | una línea por pieza terminada |
+| Informe | función | resumen de producción |
+| Ayuda | función | órdenes del operador |
+| Vigilar_Sensor | función | escribe "IR plataforma: PIEZA / vacia" cada vez que cambia |
+| Prueba_Cables | función | pone DI1, DI2 y DI3 del Ned2 en HIGH de uno en uno (3 s cada uno) para verlo en el panel DIGITAL I/O de Niryo Studio |
 
-### nodo_ned2.py
+### arduino/periferico/periferico.ino
 
 | Rutina | Tipo | Descripción |
 |---|---|---|
-| NodoNed2 | clase | Puente coordinador <-> Ned2 gobernado por el autómata G_R. |
-| main | rutina | arranca el nodo con el Ned2 real. |
-| enviar | rutina | manda una línea al coordinador (si está conectado). |
-| _evento | rutina | aplica el evento a G_R y lo comunica al coordinador. |
-| atender | rutina | Interpreta un mensaje del coordinador. Las órdenes de movimiento solo se aceptan si G_R las admite en su estado actual (si no, responde e,ESTADO_INCORRECTO). |
-| _atender_cinta_y_sensor | rutina | Aplica la última orden de la cinta y, si el sensor de la plataforma está en el Ned2, avisa de sus cambios (d,1 / d,0). Se llama entre fases de movimiento y cuando el robot está libre. |
-| _fases | rutina | Descompone una orden en fases (acción, lugar, evento al terminar, datos del evento) según la tabla ORDENES. Las fases con evento son transiciones de G_R. |
-| _trabajador | rutina | Ejecuta las tareas fase a fase. Tras dejar en INSP1/2 o DESC sube a la pose ESPERA (config.IR_A_ESPERA_TRAS). Cualquier excepción del robot genera el evento 'e'. |
-| servir | rutina | Conecta con el robot, arranca el trabajador y atiende al coordinador por TCP hasta que se pida detener. |
-| _leer_cliente | rutina | lee líneas del socket y las pasa a atender(). |
+| setup | función | BLOQUE DE INICIALIZACIÓN |
+| loop | función | BLOQUE DE EJECUCIÓN |
+| Recibe_Orden | función | interrupción onReceive: el Supervisor envía datos |
+| Envia_Resultado | función | interrupción onRequest: el Supervisor pide 2 bytes |
+| Captura_Evento | función | saca el siguiente evento recibido ('0' si no hay) |
+| F_Transicion | función | función de transición del puesto k |
+| Acciones_Estado | función | acciones al entrar en cada estado |
+| Encolar_Resultado | función | deja el resultado listo para la próxima consulta |
+| Captura_Serie | función | órdenes de prueba escritas en el Monitor Serie |
+| Vigilar_Sensores | función | con la tecla L, escribe cada cambio de los sensores |
+| Muestra_Sensores | función | estado de los puestos y lectura de los sensores |
+| Lee_Metal | función | lectura instantánea del sensor del puesto k |
+| Muestra_Estado | función | escribe el cambio de estado en el Monitor Serie |
+
+### robot_ned2_io.py
+
+| Rutina | Tipo | Descripción |
+|---|---|---|
+| RobotCelda | clase | Autómata del robot visto desde fuera (INICIANDO, DISPONIBLE, OCUPADO, ERROR) + ejecución de cada orden + cinta + voz. |
+| main | rutina | conecta con el Ned2 y ejecuta el bucle; al salir deja 00. |
+| informar | rutina | escribe el estado externo en DO2 (bit 1) y DO1 (bit 0). |
+| _leer_bits | rutina | lectura de DI3 DI2 DI1 como número 0..7 (bit2*4 + bit1*2 + bit0). |
+| leer_orden | rutina | dos lecturas separadas 50 ms; se repite hasta que coinciden. |
+| copiar_sensor | rutina | si el IR de la plataforma va al Ned2, lo copia en DO3. |
+| luz | rutina | color del anillo LED (sin parar el programa si falla). |
+| decir | rutina | El Ned2 dice la frase en inglés (say, idioma 0). say usa Google TTS: el ROBOT necesita Internet. Si falla una vez, se avisa y a partir de ahí la frase solo se escribe. |
+| atender_cinta | rutina | para la cinta cuando ha pasado T_EVACUAR_PALLET. |
+| _pallet | rutina | deja la pieza en el hueco libre; al 3º enciende la cinta. |
+| ejecutar | rutina | Ejecuta una orden ya aceptada (estado OCUPADO): color, frase y movimientos fase a fase. Entre fases atiende la cinta. Las excepciones de pyniryo suben a bucle(). |
+| esperar_sin_orden | rutina | espera a que el Arduino retire la orden (000). |
+| paso | rutina | Una vuelta del bucle (como loop() en Arduino): 1) cinta y sensor IR 2) leer la orden 3) si el estado la admite: OCUPADO, ejecutar, esperar 000, DISPONIBLE (o ERROR si algo ha fallado) |
+| bucle | rutina | estado INICIANDO y vueltas hasta Ctrl+C. |
 
 ### robot_ned2.py
 
@@ -350,30 +367,24 @@ Una línea ASCII por mensaje: `<código>[,<dato>...]\n`.
 | luz | rutina | color fijo del anillo LED (si el firmware lo permite). |
 | cerrar | rutina | para la cinta y cierra la conexión. |
 
-### enlace_serie.py
+### ensenar_posiciones.py
 
 | Rutina | Tipo | Descripción |
 |---|---|---|
-| detectar_arduinos | rutina | Abre cada puerto serie, envía "?" y lee la respuesta "ID,<nombre>,..." para saber qué Arduino hay en cada puerto. |
-| EnlaceSerie | clase | Comunicación con un Arduino. Un hilo lee las líneas y las entrega a al_recibir(Mensaje); las de depuración ('#') se muestran en pantalla. |
-| EnlaceRobot | clase | Cliente TCP del nodo del robot (nodo_ned2.py). Si se pierde la conexión llama a al_desconectar(). |
-| abrir | rutina | abre el puerto, espera el reinicio de la placa y lanza el lector. |
-| enviar | rutina | escribe una línea en el Arduino. |
-| _lector | rutina | hilo que lee y decodifica las líneas del Arduino. |
-| cerrar | rutina | detiene el lector y cierra el puerto. |
-| abrir | rutina | conecta con el nodo (reintenta 1 vez por segundo). |
-| enviar | rutina | manda una línea al nodo del robot. |
-| _lector | rutina | hilo que lee líneas del socket. |
-| cerrar | rutina | cierra el socket (desbloquea el lector). |
+| cargar | rutina | lee posiciones.json si existe. |
+| guardar | rutina | escribe posiciones.json (una línea por lugar). |
+| ensenar | rutina | Para cada lugar pide colocar el brazo a mano y guarda la pose. |
+| alcanzable | rutina | Pregunta al Ned2 (cinemática inversa) si puede llegar a la pose SIN moverse. Devuelve (True, "") o (False, motivo). |
+| probar | rutina | Para cada lugar comprueba si la pose y la pose 5 cm por encima son alcanzables. Si lo son (y no es solo_comprobar), mueve el robot 5 cm por ENCIMA. Si un movimiento falla, lo indica y sigue con el siguiente lugar en vez de abortar. |
+| main | rutina | conecta con el Ned2 y ejecuta la opción elegida. |
 
-### protocolo.py
+### modelos.py
 
 | Rutina | Tipo | Descripción |
 |---|---|---|
-| Mensaje | clase | Mensaje decodificado: código (letra de evento o palabra) y lista de datos. |
-| codificar | rutina | Construye la línea a enviar: "codigo,dato1,dato2\n". |
-| decodificar | rutina | Convierte una línea recibida en Mensaje. |
-| es_evento | rutina | True si el código es una letra minúscula (evento). |
+| _puesto | rutina | autómata de un puesto de inspección (INSP1 o INSP2). |
+| alfabeto | rutina | eventos que usa el autómata A (en el orden de EVENTOS). |
+| crear | rutina | Instancia el autómata 'nombre' (alimentador, robot, inspeccion1, inspeccion2, pallet, lotes, coordinador) como objeto Automata. |
 
 ### automata.py
 
@@ -391,83 +402,4 @@ Una línea ASCII por mensaje: `<código>[,<dato>...]\n`.
 | disparar | rutina | Aplica la función de transición f(x, e). Si la transición existe, cambia de estado, la registra en la traza y ejecuta la acción de entrada del nuevo estado. |
 | reiniciar | rutina | vuelve al estado inicial x0 sin ejecutar acciones. |
 | cerrar | rutina | cierra el fichero de traza. |
-
-### modelos.py
-
-| Rutina | Tipo | Descripción |
-|---|---|---|
-| _puesto | rutina | autómata de un puesto de inspección (INSP1 o INSP2). |
-| alfabeto | rutina | eventos que usa el autómata A (en el orden de EVENTOS). |
-| crear | rutina | Instancia el autómata 'nombre' (alimentador, robot, inspeccion1, inspeccion2, pallet, lotes, coordinador) como objeto Automata. |
-
-### simulacion.py
-
-| Rutina | Tipo | Descripción |
-|---|---|---|
-| MundoSimulado | clase | Estado físico de la celda. El operador deja piezas en una bandeja (cola) y, en cuanto la plataforma está libre, pone la siguiente. El pallet vive sobre la cinta: si la cinta funciona con el pallet lleno, el pallet sale y el hueco queda vacío. |
-| RobotSimulado | clase | Robot + cinta simulados (misma interfaz que RobotNed2Real). fallar_en = 'PLAT' (p. ej.) provoca un error al coger/dejar allí. |
-| ArduinoInspeccionSim | clase | Réplica de inspeccion.ino: dos puestos (G_I1 y G_I2) que miden el detector durante t_insp s de tiempo "limpio" y sortean el fallo de calidad. Misma lógica que el Arduino: - con el robot cerca del detector (de p a q/a y de j/b/g/f a t/u) los puestos no cuentan tiempo ni muestras - detector_unico=True: un solo detector para los dos puestos; la señal se atribuye a la pieza más nueva y, si el otro puesto tiene una pieza con metal, se espera ciego=True: sin mundo; el metal de cada pieza lo dice el teclado. |
-| ArduinoPanelSim | clase | Réplica de panel.ino: pulsadores (s, x, c), baliza (LUZ), zumbador (PITIDO) y sensor de la plataforma (d,1 / d,0). |
-| cargar | rutina | el operador deja una pieza (en la plataforma si está libre). |
-| sensor | rutina | True si hay pieza en la plataforma. |
-| coger | rutina | el robot retira la pieza de PLAT, INSP1 o INSP2. |
-| dejar | rutina | el robot deja la pieza en INSP1, INSP2, PALk o DESC. |
-| cinta | rutina | si arranca con el pallet lleno, el pallet sale de la celda. |
-| poner_pallet | rutina | el operador pone un pallet vacío entre los topes. |
-| enviar | rutina | el PC escribe una línea en el Arduino simulado. |
-| _metal_en | rutina | lo que lee el detector del puesto k (o el único detector). |
-| _orden | rutina | eventos y órdenes auxiliares que llegan del PC. |
-| _medir | rutina | un paso de muestreo del puesto k (misma lógica que MedirPuesto del .ino). |
-| _bucle | rutina | equivalente a loop(): órdenes, muestreo y resultados. |
-| enviar | rutina | órdenes del PC para el panel. |
-| pulsar | rutina | pulsador del panel ('s', 'x' o 'c'). |
-| cargar | rutina | el operador pone una pieza en la plataforma. |
-
-### ensenar_posiciones.py
-
-| Rutina | Tipo | Descripción |
-|---|---|---|
-| cargar | rutina | lee posiciones.json si existe. |
-| guardar | rutina | escribe posiciones.json (una línea por lugar). |
-| ensenar | rutina | Para cada lugar pide colocar el brazo a mano y guarda la pose. |
-| alcanzable | rutina | Pregunta al Ned2 (cinemática inversa) si puede llegar a la pose SIN moverse. Devuelve (True, "") o (False, motivo). |
-| probar | rutina | Para cada lugar comprueba si la pose y la pose 5 cm por encima son alcanzables. Si lo son (y no es solo_comprobar), mueve el robot 5 cm por ENCIMA. Si un movimiento falla, lo indica y sigue con el siguiente lugar en vez de abortar. |
-| main | rutina | conecta con el Ned2 y ejecuta la opción elegida. |
-
-### consola_serie.py
-
-| Rutina | Tipo | Descripción |
-|---|---|---|
-| main | rutina | abre el puerto indicado y envía lo que se teclea. |
-
-### arduino/inspeccion/inspeccion.ino
-
-| Rutina | Tipo | Descripción |
-|---|---|---|
-| Enviar | función | Manda una línea (un evento) al PC. |
-| LeerMetal | función | Lectura instantánea del detector que ve el puesto k. |
-| Ocupado | función | True si en el puesto k hay una pieza (midiendo o con resultado). |
-| Leds | función | Enciende los tres LEDs del puesto k (azul, verde, rojo). |
-| MedirPuesto | función | Un paso de muestreo del puesto k (cada PERIODO_MUESTREO ms). Solo cuenta tiempo y muestras con el robot lejos. Con un solo detector y los dos puestos ocupados: T_SOLO_MIN, su resultado de metal queda congelado (así no hay bloqueos: la más antigua siempre termina) |
-| LanzarAccionesEstado | función | Salidas al entrar en cada estado del puesto k. |
-| TransicionEstado | función | Función de transición del puesto k (jflap/3_inspeccion1.jff y jflap/4_inspeccion2.jff). Al acabar la medida decide metal y, si no hay metal, sortea el fallo aleatorio de calidad. |
-| LeerOrden | función | Lee del puerto serie. Devuelve la letra del evento recibido (o 0) y atiende las órdenes auxiliares "?" y "PROB,n". |
-| AvisoRobot | función | Actualiza RobotCerca con los avisos del PC (p j b g f = cerca; q a t u = lejos, con T_ASENTAR ms de margen). |
-| setup | función | Inicialización: pines, semilla aleatoria y los dos puestos en LIBRE. |
-| loop | función | Bucle: lee eventos, muestrea el detector, transita los dos puestos y lanza salidas. |
-
-### arduino/panel/panel.ino
-
-| Rutina | Tipo | Descripción |
-|---|---|---|
-| Activa | función | true si la entrada i está activa (pulsado / pieza presente). |
-| EnviarSensor | función | Envía al PC el valor del sensor de la plataforma (d,1 / d,0). |
-| LeerEntradas | función | Antirrebote de pulsadores y sensor. Envía s / x / c al pulsar y d,1 / d,0 cuando cambia el sensor de la plataforma. |
-| Luces | función | Enciende/apaga los tres LEDs de la baliza. |
-| LanzarAccionesEstado | función | Salidas al entrar en cada modo de la baliza (los parpadeos van en Parpadeos()). |
-| TransicionEstado | función | Función de transición: el PC ordena el modo de la baliza |
-| LeerOrden | función | Lee una línea del PC. Devuelve el modo si es "LUZ,<modo>"; atiende "PITIDO" y "?". |
-| Parpadeos | función | Salidas que dependen del tiempo dentro de cada estado. |
-| setup | función | Inicialización: pines, lectura inicial de entradas y baliza OFF. |
-| loop | función | Bucle: entradas, orden del PC, transición de la baliza y parpadeos. |
 

@@ -1,106 +1,123 @@
-# Celda OCEANIX · Cableado paso a paso
+# Celda OCEANIX · Cableado (arquitectura Supervisor / Periférico)
 
-Esquemas: `diagramas/cableado_protoboard.png` (los dos Arduino en la protoboard, agujero a agujero) y `diagramas/conexiones_ned2.png` (PC, Ned2, cinta y sensores). Los pines coinciden con `inspeccion.ino`, `panel.ino` y `config.py`.
+Es el mismo esquema que en las prácticas de IoT:
+- el **Arduino SUPERVISOR** es el maestro I2C (como en P03E04 y P04E01) y habla con el Ned2 por cables DI/DO (como en P04E02);
+- el **Arduino PERIFÉRICO** es el esclavo I2C con dirección 8 y lleva los dos sensores de metal.
 
-## 0. Antes de empezar
+**No hay LEDs, resistencias ni zumbadores en la protoboard.** El estado se ve en el anillo LED del Ned2, que además dice en inglés lo que hace, y en el Monitor Serie del Supervisor.
 
-- **Todo apagado y desconectado mientras se cablea**: los USB de los Arduino sin enchufar y el robot apagado.
-- **Material:**
-  - 2 Arduino UNO y 1 protoboard de 830 puntos;
-  - 9 LED (azul, verde y rojo para cada una de las dos posiciones de inspección; verde, ámbar y rojo para la baliza) con 9 resistencias de 220 Ω;
-  - 2 zumbadores **activos** (los pasivos no suenan con este programa);
-  - 3 pulsadores de 6×6 mm;
-  - cables de puente macho-macho;
-  - un sensor IR FC-51 si el sensor de la plataforma va al Arduino;
-  - un polímetro.
-- **Cómo funciona la protoboard:**
-  - Los 5 agujeros de una columna dentro de cada mitad (a–e o f–j) están unidos entre sí.
-  - Los raíles largos de arriba y de abajo (+ rojo, − azul) recorren la placa a lo largo. En algunas placas están **cortados en el centro**: comprobadlo con el polímetro y, si es así, puenteadlos.
-- **Reparto:** columnas 1–30 para el **Arduino 1 (inspección)** y columnas 32–63 para el **Arduino 2 (panel)**.
-  - Los raíles **+ van separados**: el de arriba es el 5V del Arduino 1 y el de abajo el 5V del Arduino 2. **Nunca los unáis.**
-  - Los raíles **− (GND) van unidos entre sí** con un cable en la columna 63.
+Esquemas:
+- `diagramas/cableado_protoboard.png`: los dos Arduino, la protoboard, los sensores, la pila de 9 V y el I2C;
+- `diagramas/conexiones_ned2.png`: el Supervisor con el Ned2, el PC y la cinta.
 
-## 1. Arduino 1 · INSPECCIÓN (columnas 1–30, mitad superior a–e)
+> **Regla de oro:** cablead con **todo apagado**: robot apagado, Arduinos sin USB y pila sin conectar. Al final, **todos los GND unidos**: Supervisor, Periférico, Ned2, pila y sensores.
 
-| Componente | En la protoboard | Cable al Arduino 1 |
+---
+
+## 0. Qué Arduino es cada uno
+
+Elegid uno como **SUPERVISOR** y otro como **PERIFÉRICO** y ponedles una etiqueta.
+- El **Periférico** es el que lleva los sensores de metal. En vuestra foto, el que ya tiene el cable gris del sensor.
+- Cargad `arduino/supervisor/supervisor.ino` en el Supervisor y `arduino/periferico/periferico.ino` en el Periférico (apartado 6).
+
+## 1. Raíles de la protoboard
+
+| Raíl | Qué lleva | Se conecta a |
 |---|---|---|
-| Alimentación | Raíl + superior (col. 28) / raíl − superior (col. 30) | **5V** → raíl + · **GND** → raíl − |
-| LED azul 1 (INSP1 reservado / midiendo) | Pata **larga** en **e2**, corta en **e3**. Resistencia 220 Ω de **a3** al raíl − | **D9** → **a2** |
-| LED verde 1 (INSP1 válida) | Larga en **e5**, corta en **e6**. 220 Ω de **a6** al raíl − | **D10** → **a5** |
-| LED rojo 1 (INSP1 rechazada) | Larga en **e8**, corta en **e9**. 220 Ω de **a9** al raíl − | **D11** → **a8** |
-| LED azul 2 (INSP2 reservado / midiendo) | Larga en **e11**, corta en **e12**. 220 Ω de **a12** al raíl − | **D6** → **a11** |
-| LED verde 2 (INSP2 válida) | Larga en **e14**, corta en **e15**. 220 Ω de **a15** al raíl − | **D7** → **a14** |
-| LED rojo 2 (INSP2 rechazada) | Larga en **e17**, corta en **e18**. 220 Ω de **a18** al raíl − | **D8** → **a17** |
-| Zumbador | Pata **+** en **e20**, − en **e23**. Cable de **a23** al raíl − | **D12** → **a20** |
-| Detector de metales: señal | Hilo de señal en **a25** | **D4** → **b25** |
-| Detector de metales: alimentación | Rojo → raíl + superior (col. 27), **solo si es de 5 V**. Negro/azul → raíl − (col. 26) | — |
+| Arriba **+** | **+9 V de la pila** | Polo + de la pila y cable **marrón** de los dos sensores |
+| Arriba **−** | **GND** | Polo − de la pila y cable **azul** de los dos sensores |
+| Abajo **+** | Libre | No hace falta: el sensor IR va al Ned2 |
+| Abajo **−** | **GND** | **GND** del Supervisor, **GND** del Periférico y **GND del Ned2** |
 
-Colocad los LED de INSP1 cerca de la bobina 1 (derecha de la caja) y los de INSP2 cerca de la bobina 2 (izquierda): así se ve qué posición está trabajando.
+- Unid los dos raíles **GND** (arriba y abajo) con un cable negro en un extremo de la protoboard.
+- **Nunca** unáis el raíl de +9 V con el de +5 V ni con ningún pin del Arduino.
 
-**Los dos puestos detectan metal.** Si vuestro detector tiene **una sola salida** (cable gris de 3 hilos), dejad `DETECTOR_UNICO = true` en `inspeccion.ino`: las dos bobinas van a la misma señal (D4) y el programa decide de qué pieza es el metal. Si tenéis **dos detectores con salida propia**, poned `DETECTOR_UNICO = false` y llevad la señal del segundo (INSP2) a **D5**, igual que la del primero (por ejemplo, hilo en **a24** y D5 en **b24**, con su divisor si hace falta).
+## 2. Arduino SUPERVISOR
 
-### El detector de metales (cable gris de 3 hilos)
-1. **Identificad los hilos**: normalmente rojo = +, negro o azul = GND, y el tercero = señal. Si el kit trae instrucciones o etiqueta, seguidlas.
-2. **Averiguad su tensión de alimentación.** Si funciona a 5 V, alimentadlo desde el raíl + del Arduino 1. Si necesita 12–24 V, usad su propia fuente y **unid el GND de esa fuente al raíl GND**.
-3. **Medid con el polímetro la tensión de la señal respecto a GND**, con y sin una pieza metálica sobre la bobina:
-   - **≤ 5 V**: conexión directa, como en la tabla.
-   - **> 5 V**: montad un **divisor de tensión**. La señal entra en **a25**, una resistencia de **10 kΩ** va de **c25** a **c29**, otra de **4,7 kΩ** va de **a29** al raíl GND, y el cable de **D4** se conecta en **b29** en lugar de b25. Así 12 V se reducen a unos 4 V.
-4. Si con metal la señal pasa a **0 V**, dejad `FERROSO_ACTIVO_BAJO = true` en `inspeccion.ino`. Si pasa a nivel **alto**, ponedlo a `false`.
-
-## 2. Arduino 2 · PANEL (columnas 32–63, mitad inferior f–j)
-
-| Componente | En la protoboard | Cable al Arduino 2 |
+| Pin del Supervisor | Va a | Para qué |
 |---|---|---|
-| Alimentación | Raíl + inferior (col. 36) / raíl − inferior (col. 37) | **5V** → raíl + inferior · **GND** → raíl − inferior |
-| LED verde (marcha) | Larga en **f34**, corta en **f35**. 220 Ω de **j35** al raíl − inferior | **D9** → **j34** |
-| LED ámbar (espera / pallet) | Larga en **f38**, corta en **f39**. 220 Ω de **j39** al raíl − | **D10** → **j38** |
-| LED rojo (paro / fallo) | Larga en **f42**, corta en **f43**. 220 Ω de **j43** al raíl − | **D11** → **j42** |
-| Zumbador | **+** en **f46**, − en **f49**. Cable de **j49** al raíl − | **D12** → **j46** |
-| Pulsador START | Patas en e52, e54, f52, f54 (a caballo de la ranura). Cable de **a54** al raíl − **superior** | **D3** → **j52** |
-| Pulsador STOP | Patas en e56, e58, f56, f58. Cable de **a58** al raíl − superior | **D4** → **j56** |
-| Pulsador PALLET | Patas en e60, e62, f60, f62. Cable de **a62** al raíl − superior | **D5** → **j60** |
-| Unión de las tierras | Cable del raíl − superior (col. 63) al raíl − inferior (col. 63) | — |
-| Sensor IR de la plataforma (FC-51) | VCC → raíl + inferior (col. 61), GND → raíl − inferior (col. 62) | OUT → **D2** (cable directo) |
+| **A4 (SDA)** | **A4** del Periférico | I2C, datos (cable verde) |
+| **A5 (SCL)** | **A5** del Periférico | I2C, reloj (cable naranja) |
+| **GND** | Raíl GND de abajo | GND común |
+| **D11** | **DI1** del Ned2 | Orden, bit 0 |
+| **D12** | **DI2** del Ned2 | Orden, bit 1 |
+| **D10** | **DI3** del Ned2 | Orden, bit 2 |
+| **D2** | **DO1** del Ned2 | Estado del robot, bit 0 |
+| **D3** | **DO2** del Ned2 | Estado del robot, bit 1 |
+| **D4** | **DO3** del Ned2 | Hay pieza en la plataforma: el robot copia aquí su sensor IR (apartado 5) |
+| D5 / D6 / D7 (opcional) | Pulsador START / STOP / PALLET, cada uno con su otra pata a GND | Si no ponéis pulsadores, se manda desde el Monitor Serie |
 
-**Pulsadores**: se usan **dos patas en diagonal**, abajo-izquierda al pin y arriba-derecha a GND. Así siempre se pasa por el interruptor, sea cual sea la orientación del pulsador. No llevan resistencia, porque el programa activa `INPUT_PULLUP`.
+El Arduino UNO R3 también tiene **SDA y SCL** en la fila de arriba, junto a AREF. Son los mismos pines que A4 y A5, así que podéis usar cualquiera de los dos, como en vuestra foto.
 
-**Sensor de la plataforma**: va en el soporte rojo de la plataforma de alimentación, apuntando a la zona donde se deja la pieza. Ajustad su potenciómetro para que detecte la pieza y no la base; cuando detecta, se enciende su LED. Solo se usa si en `config.py` tenéis `SENSOR_PLATAFORMA_EN = "ARDUINO"`. Si el sensor del soporte rojo es el IR de Niryo, va al **puerto C** del robot (apartado 4) y no a la protoboard.
+## 3. Arduino PERIFÉRICO y los dos sensores de metal
 
-## 3. Cinta transportadora (salida de los pallets llenos)
+| Pin del Periférico | Va a |
+|---|---|
+| **D2** | Cable **negro** (señal) del sensor de **INSP1** |
+| **D3** | Cable **negro** (señal) del sensor de **INSP2** |
+| **A4 / A5** | A4 / A5 del Supervisor |
+| **GND** | Raíl GND |
 
-En este layout la cinta **no trae piezas**: el pallet está **encima de la cinta, entre los topes**, al lado del robot. Cuando se llena, la cinta funciona **12 s** (`T_EVACUAR_PALLET` en `config.py`) y lo lleva hacia el operador.
+Cada sensor inductivo tiene 3 hilos y salida NPN, como el de la práctica 3:
+- **Marrón (+)** al raíl de **+9 V**.
+- **Azul (−)** al raíl **GND**.
+- **Negro (señal)** a una columna libre de la protoboard: por ejemplo, la columna 40 para INSP1 y la 45 para INSP2. Desde esa columna, un cable va al pin D2 (o D3) del Periférico.
 
-1. **Con el robot apagado**, conectad el cable que sale del **lado del motor** de la cinta (conector 1) al **puerto A o B** de la parte trasera del Ned2 (control de cinta). El motor no va a ningún Arduino.
-2. **No conectéis a la vez la caja de control** de la cinta, si la tenéis.
-3. Si el pallet se aleja del operador en lugar de acercarse, cambiad `CINTA_SENTIDO_ADELANTE` en `config.py`. Ajustad los 12 s para que el pallet llegue a la zona de pallets llenos.
-4. Poned un **tope al final de la cinta**. El robot solo puede parar la cinta entre dos movimientos, así que puede tardar unos segundos más de 12; el tope evita que el pallet se caiga.
-5. Los **topes negros** a los lados del hueco del pallet sirven para que el pallet vacío quede siempre en el mismo sitio: así no hay que volver a enseñar PAL1, PAL2 y PAL3.
+**Pila de 9 V:** el polo + va al raíl de +9 V y el polo − al raíl GND, el mismo GND de los Arduinos y del Ned2.
 
-## 4. Entradas del Niryo Ned2 (panel trasero)
+### Comprobación obligatoria antes de conectar el negro al Arduino
+1. Conectad la pila y los cables marrón y azul, pero **dejad el negro suelto**.
+2. Con el polímetro, medid el **negro respecto a GND sin metal delante**.
+   - **0 V o casi nada:** el sensor es NPN de colector abierto. Conectad el negro directamente al pin. El programa activa la resistencia interna con `INPUT_PULLUP`, como en P03E03.
+   - **Unos 9 V:** el sensor lleva su propia resistencia a +9 V. Si lo conectáis así, **quemaríais el pin**. Poned un **diodo 1N4148 en serie**: la **raya** hacia el sensor y la otra pata hacia el cable que va al Arduino. Con el diodo, sin metal el pin lee HIGH (5 V de la resistencia interna) y con metal lee LOW (unos 0,7 V).
+3. Acercad una pieza metálica: el LED del sensor debe encenderse.
 
-| Qué | Dónde | Nota |
+Si un sensor funciona al revés (con metal da HIGH), cambiad `SENSOR_ACTIVO_BAJO` en `periferico.ino` para ese puesto.
+
+## 4. Ned2: entradas y salidas digitales (como en P04E02)
+
+En la parte de atrás del Ned2 están los bornes **DIGITAL INPUT** (DI1, DI2, DI3) y **DIGITAL OUTPUT** (DO1, DO2, DO3), cada uno con su GND. **Leed la etiqueta impresa encima de cada borne**: el orden puede cambiar.
+
+| Borne del Ned2 | Pin del Supervisor | Cable |
 |---|---|---|
-| Fuente de alimentación y caja de seguridad (seta) | Entrada de alimentación | Dejadlas como vienen. Conectad siempre con el robot apagado |
-| Cable de la cinta (lado del motor) | **Puerto A o B** (control de cinta) | Robot apagado al enchufar |
-| Sensor IR de Niryo (si es el del soporte rojo de la plataforma) | **Puerto C** (sensor de infrarrojos) | El robot lo lee como **DI5**: LOW = pieza. En `config.py`: `SENSOR_PLATAFORMA_EN = "NED2"` |
-| PC | Wi-Fi del robot (10.10.10.10) o cable RJ45 (169.254.200.200) | Poned la IP en `config.py` |
-| DI1–DI3 / DO1–DO3 | — | **No se usan en este proyecto.** Son entradas NPN de 0–5 V y como máximo 5 mA: no conectéis nunca 12 V ni un Arduino sin GND común |
+| **DI1** | D11 | Rojo |
+| **DI2** | D12 | Rojo |
+| **DI3** | D10 | Rojo |
+| **DO1** | D2 | Amarillo |
+| **DO2** | D3 | Amarillo |
+| **DO3** | D4 (copia del sensor IR de la plataforma) | Morado |
+| **GND** (de DIGITAL INPUT o de DIGITAL OUTPUT) | Raíl **GND** de la protoboard | **Negro: imprescindible** |
 
-Con este diseño **no hay cables entre los Arduino y el Ned2**: los dos Arduino van por USB al PC, y el PC habla con el robot por Wi-Fi o Ethernet.
+Límites del Ned2:
+- **DI1–DI3:** entradas NPN de 0–5 V y como máximo 5 mA. El Arduino les da 0 o 5 V, igual que en la práctica 4.
+- **DO1–DO3:** salidas PNP de 0–5 V.
+- **Nunca** llevéis 9 V ni 12 V a estos bornes.
 
-## 5. USB y comprobación
+## 5. Sensor IR de la plataforma (elegid uno)
 
-1. Revisad con el polímetro, en continuidad, que **no hay contacto entre +5V y GND** en ningún raíl.
-2. Enchufad el Arduino 1 y el Arduino 2 al PC por USB. En `config.py` dejad los puertos en `"AUTO"`.
-3. Probad cada Arduino con `python consola_serie.py <PUERTO>`:
-   - **Arduino 1:**
-     - `?` → `ID,INSPECCION,LIBRE/LIBRE`;
-     - `PROB,0`, `m` (el azul 1 parpadea) y `q`: el azul 1 queda fijo unos 7,5 s y llega `y`; se enciende el verde 1; después `j`;
-     - repetid con metal sobre la bobina 1: llega `z,METAL`, se enciende el rojo 1 y pita; después `b`;
-     - `n` y `a`: lo mismo en INSP2 (`k` o `v,METAL`); después `g` o `f`;
-     - `PROB,100`, `m` y `q` sin metal: llega `z,CALIDAD`; después `b`.
-   - **Arduino 2:**
-     - START, STOP y PALLET envían `s`, `x` y `c`;
-     - poner una pieza en la plataforma envía `d,1`;
-     - `LUZ,MARCHA` enciende el verde, `LUZ,PALLET` alterna ámbar y verde con pitido, y `LUZ,FALLO` hace parpadear el rojo con el zumbador.
-4. Si un LED no se enciende, casi siempre está **al revés**: la pata larga debe ir a la columna del pin.
+En vuestro montaje, **el sensor IR (el cilindro amarillo del soporte rojo) y la cinta van obligatoriamente al Ned2**:
+- el sensor va a su conector del panel trasero del robot, que lo lee como entrada **DI5**;
+- la cinta va a su borne **CONVEYOR**;
+- **DO3** del Ned2 va al **pin D4** del Supervisor.
+
+El programa del robot lee el sensor y lo copia en DO3, así que el Supervisor lo recibe en D4. Los programas ya vienen preparados para esto:
+- `config.py`: `SENSOR_PLATAFORMA_EN = "NED2"`;
+- `supervisor.ino`: `SENSOR_ACTIVO_BAJO = false`.
+
+Comprobad en Niryo Studio cómo cambia **DI5** al poner una pieza delante del sensor:
+- si pasa a **LOW** con pieza, dejad `SENSOR_PLATAFORMA_ACTIVO_BAJO = True` en `config.py`;
+- si pasa a **HIGH**, ponedlo en `False`.
+
+Probad también con una pieza **sin metal**. Si el sensor solo la ve cuando es metálica, es inductivo y no os sirve para la plataforma.
+
+Si algún día usáis un sensor FC-51 conectado directamente al Arduino: VCC a 5V, GND a GND y OUT a D4. En ese caso, `SENSOR_ACTIVO_BAJO = true` y `SENSOR_PLATAFORMA_EN = "ARDUINO"`.
+
+## 6. Cinta, red y USB
+
+1. Con el robot **apagado**, conectad el cable de la cinta (el del **lado del motor**) al borne **CONVEYOR** del Ned2. Poned un **tope al final de la cinta**.
+2. Conectad el **cable Ethernet** entre el PC y el Ned2. **Sí hace falta**: el programa `robot_ned2_io.py` se ejecuta en el PC y mueve el robot por red (IP `169.254.200.200`), igual que en la práctica 4. También vale la Wi-Fi del robot (IP `10.10.10.10`, cambiadla en `config.py`).
+3. Conectad los **dos Arduino por USB** al PC. Les da corriente y permite cargar los programas y ver el Monitor Serie.
+
+## 7. Comprobación por partes
+
+Seguid **`docs/PRUEBAS_POR_MODULOS.md`**: cada módulo se prueba por separado (Periférico solo, Supervisor + Periférico, cables al Ned2, robot solo) y después todo junto.

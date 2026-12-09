@@ -12,7 +12,7 @@
    python ensenar_posiciones.py PAL2 DESC     -> enseña sólo esos lugares
    python ensenar_posiciones.py --probar      -> recorre las poses guardadas
    python ensenar_posiciones.py --comprobar   -> solo dice cuáles son alcanzables
-   python ensenar_posiciones.py --ip 169.254.200.200
+   python ensenar_posiciones.py --ip 10.10.10.10
 
  Consejos:
    - Pinza vertical hacia abajo (pitch ~ 1.57 rad).

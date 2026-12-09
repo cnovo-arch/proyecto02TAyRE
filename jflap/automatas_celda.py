@@ -117,7 +117,7 @@ def ejecutar_celda(calidades, con_fallo=False):
                cada evento se aplica a todos los autómatas que lo tienen en
                su alfabeto (sincronización) y se exige que esté definido en
                todos ellos. Las órdenes del robot se eligen con la misma
-               política que supervisor.py (primero sacar el resultado más
+               política que arduino/supervisor/supervisor.ino (primero sacar el resultado más
                antiguo, después cargar INSP1 y luego INSP2). Una medida
                termina cuando el robot no tiene nada que hacer.
                calidades: lista de 'OK', 'METAL' o 'CALIDAD' por pieza.

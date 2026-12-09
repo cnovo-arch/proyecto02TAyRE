@@ -2,57 +2,37 @@
 """
 ==============================================================================
  Módulo   : config.py
- Propósito: Parámetros de la celda OCEANIX. AJUSTAR antes de usar.
+ Propósito: Parámetros del programa del robot (robot_ned2_io.py) y de
+            ensenar_posiciones.py. AJUSTAR antes de usar.
+            Los parámetros de los Arduino están al principio de cada .ino.
 ==============================================================================
 """
 
 # --- Robot Ned2 ---------------------------------------------------------------
-# 10.10.10.10 si estáis en el Wi-Fi del robot, 169.254.200.200 por cable directo
+# 169.254.200.200 por cable Ethernet directo, 10.10.10.10 en el Wi-Fi del robot
 NED2_IP = "169.254.200.200"
 NED2_VELOCIDAD = 60                 # % de la velocidad máxima del brazo
 FICHERO_POSICIONES = "posiciones.json"
-# Tras dejar en estos lugares el robot sube a la pose ESPERA (alta). En INSP1
-# es obligatorio (la pinza metálica no debe quedarse sobre el detector).
-IR_A_ESPERA_TRAS = ("INSP1", "INSP2", "DESC")
+
+# --- Voz y anillo LED ------------------------------------------------------------
+# say() usa Google TTS: el ROBOT necesita Internet. Si no lo tiene, las frases
+# solo se escriben en la terminal (el anillo LED funciona igual).
+VOZ = True
 
 # --- Cinta transportadora = SALIDA DE PALLETS LLENOS (conectada al Ned2) -------
 CINTA_VELOCIDAD = 50                # % (1..100)
-CINTA_SENTIDO_ADELANTE = False      # invertida (v3). Si el pallet va hacia el lado contrario, poned True
+CINTA_SENTIDO_ADELANTE = False      # si el pallet sale hacia el lado contrario, poned True
 T_EVACUAR_PALLET = 12.0             # s que funciona la cinta para sacar el pallet lleno
 
-# --- Sensor de la plataforma de alimentación -----------------------------------
-#   "ARDUINO" -> sensor IR conectado al Arduino del PANEL (pin D2)
-#   "NED2"    -> sensor IR de Niryo conectado al robot (puerto C, entrada DI5)
-SENSOR_PLATAFORMA_EN = "ARDUINO"
+# --- Sensor IR de la plataforma ---------------------------------------------------
+#   "NED2"    -> (montaje actual) sensor conectado al panel trasero del Ned2 (entrada DI5);
+#                el programa del robot lo copia en DO3, que va al pin 4 del Supervisor
+#                (en supervisor.ino: SENSOR_ACTIVO_BAJO = false)
+#   "ARDUINO" -> sensor tipo FC-51 conectado directamente al pin 4 del Supervisor
+#                (en supervisor.ino: SENSOR_ACTIVO_BAJO = true)
+SENSOR_PLATAFORMA_EN = "NED2"
 SENSOR_PLATAFORMA_PIN_NED2 = "DI5"
-SENSOR_PLATAFORMA_ACTIVO_BAJO = True   # el IR de Niryo y el FC-51 dan LOW con objeto
+SENSOR_PLATAFORMA_ACTIVO_BAJO = True   # DI5 en LOW = pieza. Si en Niryo Studio DI5 se pone en HIGH con pieza, poned False
 
-# --- Nodo del robot (servidor TCP en este mismo PC) ---------------------------
-NODO_ROBOT_HOST = "127.0.0.1"
-NODO_ROBOT_PUERTO = 5005
-
-# --- Arduinos (USB) -------------------------------------------------------------
-# "AUTO": el programa pregunta a cada puerto "?" y cada Arduino responde con su
-# nombre (ID,INSPECCION / ID,PANEL). También podéis poner el puerto a mano:
-# Windows "COM3" | Linux "/dev/ttyACM0" | macOS "/dev/cu.usbmodem1101"
-ARDUINO_INSPECCION_PUERTO = "AUTO"
-ARDUINO_PANEL_PUERTO = "AUTO"
-ARDUINO_BAUDIOS = 115200
-
-# --- Inspección -------------------------------------------------------------------
-PROB_FALLO_CALIDAD = 20             # % de piezas con fallo aleatorio de calidad (en los dos puestos)
-
-# --- Tiempos máximos (s) del watchdog: si se superan -> evento e (FALLO) ----------
-TIMEOUTS = {
-    "R1": 120,      # calibración del robot
-    "MOVIMIENTO": 60,  # cualquier orden del robot (R3..R10)
-    "MEDIDA": 60,   # un puesto en MIDIENDO (7 s + pausas mientras el robot está cerca)
-}
-
-# --- Simulación ---------------------------------------------------------------------
-SIM_T_MOVIMIENTO = 1.0              # s por cada pick o place simulado
-SIM_T_INSPECCION = 7.0              # s de la inspección de metales simulada
-SIM_T_CALIBRACION = 2.0
-
-# --- Registro ----------------------------------------------------------------------
-CARPETA_LOGS = "logs"
+# --- Comunicación por DI/DO con el Arduino SUPERVISOR -----------------------------
+T_SONDEO_ROBOT = 0.05               # s entre las dos lecturas de DI1-DI3

@@ -5,18 +5,19 @@
  Proyecto : Celda robotizada OCEANIX S.A. "Inspección y empaque" - TAyRE
  Propósito: ESPECIFICACIÓN FORMAL de todos los procesos de la celda (v3:
             DOS PUESTOS DE INSPECCIÓN EN PARALELO). Es la ÚNICA fuente de
-            verdad: la usan supervisor.py, nodo_ned2.py, simulacion.py, las
-            pruebas y el generador de diagramas / ficheros JFLAP (jflap/).
+            verdad del modelo: de aquí salen los ficheros JFLAP (jflap/) y
+            los diagramas, y arduino/supervisor/supervisor.ino implementa
+            las mismas funciones de transición (pruebas_arduino/ lo comprueba).
 
    Cada proceso es un autómata finito determinista G = (X, E, f, x0, Xm)
    con salidas por estado (máquina de Moore):
-     G_A  alimentador (plataforma + sensor IR)     -> PC (supervisor.py)
-     G_R  robot Ned2                              -> nodo_ned2.py
-     G_I1 puesto 1: metales (>= 7 s) + calidad    -> Arduino 1 (inspeccion.ino)
-     G_I2 puesto 2: metales (>= 7 s) + calidad    -> Arduino 1 (inspeccion.ino)
-     G_P  pallet + cinta de salida (12 s)         -> PC
-     G_L  lotes (objetivo 2 pallets)              -> PC
-     G_C  coordinador (modo de la celda)          -> PC
+     G_A  alimentador (plataforma + sensor IR)     -> Arduino SUPERVISOR
+     G_R  robot Ned2                              -> robot_ned2_io.py (copia en el SUPERVISOR)
+     G_I1 puesto 1: metales (>= 7 s) + calidad    -> Arduino PERIFÉRICO (copia en el SUPERVISOR)
+     G_I2 puesto 2: metales (>= 7 s) + calidad    -> Arduino PERIFÉRICO (copia en el SUPERVISOR)
+     G_P  pallet + cinta de salida (12 s)         -> Arduino SUPERVISOR (la cinta la mueve el Ned2)
+     G_L  lotes (objetivo 2 pallets)              -> Arduino SUPERVISOR
+     G_C  coordinador (modo de la celda)          -> Arduino SUPERVISOR
 
    Funcionamiento (v3): el robot deja la pieza en INSP1 y, mientras INSP1
    mide sus 7 s, si llega otra pieza a la plataforma la deja en INSP2. En
@@ -33,7 +34,7 @@
    primero sacar el resultado más antiguo, después cargar INSP1 y luego INSP2.
 
    Alfabeto común: UNA LETRA POR EVENTO (igual que en JFLAP). Esas mismas
-   letras son el lenguaje de comunicación entre PC, robot y Arduinos.
+   letras se usan en el I2C entre el Supervisor y el Periférico.
 ==============================================================================
 """
 from automata import Automata
@@ -67,7 +68,7 @@ EVENTOS = {
     "w": ("PALLET_EVACUADO", "La cinta ha funcionado 12 s y el pallet lleno ha salido", "Pallet (temporizador)"),
 }
 
-# Órdenes controlables y su prioridad (ver Celda._politica en supervisor.py)
+# Órdenes controlables y su prioridad (ver Politica() en arduino/supervisor/supervisor.ino)
 ORDENES = "mnjbgf"
 ORDEN_SACAR = {"1": {"VALIDA": "j", "RECHAZO": "b"}, "2": {"VALIDA": "g", "RECHAZO": "f"}}
 ORDEN_CARGAR = ("m", "n")            # primero INSP1, después INSP2
