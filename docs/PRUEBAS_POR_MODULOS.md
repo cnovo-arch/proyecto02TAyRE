@@ -11,7 +11,8 @@ Monitor Serie del Arduino IDE: **9600 baudios** y cualquier ajuste de fin de lí
 | Paso | Qué hacer | Qué tiene que salir |
 |---|---|---|
 | 0.1 | `pip install -r requirements.txt` | Se instala `pyniryo` sin errores |
-| 0.2 | `python test_robot_io.py` | `OK  calibrar, 3 piezas al pallet…`, `OK  fallo de movimiento…` y `TODAS LAS PRUEBAS DEL ROBOT SUPERADAS` |
+| 0.2 | `python test_robot_io.py` | `OK  calibrar, 3 piezas al pallet…`, `OK  movimientos por articulaciones…` y `TODAS LAS PRUEBAS DEL ROBOT SUPERADAS` |
+| 0.2b | `python test_red_y_posiciones.py` | `TODAS LAS PRUEBAS DE RED Y POSICIONES SUPERADAS` |
 | 0.3 | Arduino IDE, placa **Arduino Uno**: abrid `arduino/periferico/periferico.ino` y pulsad **Verificar** (✓) | `Compilación terminada`, sin errores |
 | 0.4 | Lo mismo con `arduino/supervisor/supervisor.ino` | `Compilación terminada`. Si da error en `setWireTimeout`, actualizad **Arduino AVR Boards** en el Gestor de placas |
 | 0.5 | (Opcional, con `g++`) `pruebas_arduino/LEEME.md` | `OK` en los 4 escenarios y `TRAZAS OK` |
@@ -46,6 +47,7 @@ Montaje: A4–A4, A5–A5 y GND entre los dos Arduino. Los dos Arduino por USB. 
 | 2.1 | Subid `supervisor.ino` | `=== SUPERVISOR OCEANIX preparado ===` y `ESTADO: A0 R0 I0 Q0 P0 L0 C0 \| robot 0 \| IR plataforma: vacia` |
 | 2.2 | Esperad 5 s | **No** debe salir `!! El periferico no responde por I2C`. Si sale, revisad A4, A5, GND y que el Periférico tenga su programa |
 | 2.3 | Escribid **E** | Línea `ESTADO: …` y el informe de producción (todo a 0) |
+| 2.4 | (Si hay pulsadores) Al arrancar, mirad la línea `Pulsadores (reposo): D5=… D6=… D7=…`. Escribid **B** y pulsad START, STOP y PALLET | Cada pulsación da dos líneas: `D5 START  -> LOW   PULSADO` y `… suelto`. Si un botón no da nada: `CABLEADO.md`, pulsadores |
 
 
 ## Fase 3 · Cables entre el Supervisor y el Ned2
@@ -72,11 +74,11 @@ Si falla:
 
 | Paso | Qué hacer | Qué tiene que salir |
 |---|---|---|
-| 4.1 | `ping 169.254.200.200` | Respuestas. Si no hay, revisad el cable Ethernet y la IP de `config.py` |
-| 4.2 | `python ensenar_posiciones.py --comprobar` | Todas las poses `OK`. Las que no, volved a enseñarlas (`GUIA`, apartado 5) |
-| 4.3 | `python ensenar_posiciones.py --probar` | El robot pasa por encima de cada punto y termina con `todas las poses OK` |
-| 4.4 | `python robot_ned2_io.py` | `Conectando con el Ned2 en 169.254.200.200 ...`, **aro blanco** y `[NED2] "Robot ready. Waiting for start"` |
-| 4.5 | Si el robot no habla | Saldrá `[NED2] Aviso: el robot no puede hablar (...)`. Es correcto si el robot no tiene Internet: la celda funciona igual |
+| 4.1 | `python buscar_ned2.py` | `>>> Ned2 en 192.168.x.y`, el robot dice "Hello. I am connected to the internet" y `VOZ OK`. Si hay varios robots, elegid el vuestro mirando Niryo Studio |
+| 4.2 | `python ensenar_posiciones.py --comprobar` | Todos los lugares `OK`. Si dice `formato antiguo`: `python ensenar_posiciones.py --convertir` (una vez) |
+| 4.3 | `python ensenar_posiciones.py --probar` | El robot va encima de cada punto (y baja si escribís `b`) y termina con `todos los lugares OK` |
+| 4.4 | `python robot_ned2_io.py` | `Usando la IP de la última vez: 192.168.x.y`, `Conectando con el Ned2…`, **aro blanco** y el robot dice "Robot ready. Waiting for start" |
+| 4.5 | Si el robot no habla | Tras dos fallos saldrá `[NED2] Aviso: el robot no puede hablar (...)`. Revisad la red con `buscar_ned2.py`; la celda funciona igual |
 | 4.6 | Con el programa en marcha, poned una pieza en la plataforma y quitadla | Supervisor: `IR plataforma: PIEZA` y luego `vacia`. El robot copia el sensor en DO3 aunque todavía no se haya dado START |
 | 4.7 | **Ctrl+C** y pulsad **RESET** en el Supervisor | `Programa detenido por el usuario` y el aro se apaga. Con el RESET se borra la pieza de la prueba |
 

@@ -266,6 +266,12 @@ X = {C0, C1, C2, C3, C4} · E = {s, x, o, e, m, n, j, b, g, f} · x0 = C0 · Xm 
 | X | x STOP | C2 |
 | C | c PALLET colocado | P4 (la cinta ya ha sacado el pallet lleno) |
 | E | — | Muestra el estado y el informe |
+| T | — | C0: prueba de los cables al Ned2 |
+| B | — | Prueba de los pulsadores (15 s) |
+
+Los pulsadores START, STOP y PALLET (D5, D6, D7) generan `s`, `x` y `c`. Al arrancar se lee su nivel de reposo, así que valen con resistencia a +5 V o a GND.
+
+Los estados de cada dispositivo y los enlaces entre ellos están en `ESTADOS_Y_CONEXIONES.md`.
 
 ![](diagramas/comunicaciones.png)
 
@@ -294,8 +300,10 @@ X = {C0, C1, C2, C3, C4} · E = {s, x, o, e, m, n, j, b, g, f} · x0 = C0 · Xm 
 | Acciones_Entrada | función | salidas de los estados (máquinas de Moore) |
 | Condiciones | función | eventos que se generan cuando no hay nada pendiente |
 | Politica | función | elige la orden del robot entre las HABILITADAS |
-| Captura_Operador | función | Monitor Serie (S X C E ?) y pulsadores opcionales |
-| Captura_Robot | función | lee DO2 DO1 y sigue el protocolo de órdenes |
+| Captura_Operador | función | Monitor Serie (S X C E T B ?) y pulsadores opcionales |
+| Inicia_Pulsadores | función | INPUT_PULLUP y lectura del nivel de REPOSO de cada pulsador. Con resistencia a +5 V (o sin resistencia) el reposo es HIGH y pulsar da LOW; con resistencia a GND y el pulsador a +5 V el reposo es LOW y pulsar da HIGH. |
+| Captura_Pulsadores | función | cada 30 ms; una pulsación es pasar del nivel de REPOSO al contrario con dos lecturas iguales (antirrebote). Devuelve la letra. |
+| Captura_Robot | función | lee DO2 DO1 (estable 150 ms) y sigue el protocolo de órdenes |
 | Captura_Periferico | función | cada 100 ms pide 2 bytes al periférico |
 | Captura_Tiempos | función | fin de la cinta (w) y watchdog (e) |
 | Leer_Estado_Robot | función | DO2 DO1 -> 0..3. Dos lecturas iguales (P04E02) |
@@ -335,13 +343,13 @@ X = {C0, C1, C2, C3, C4} · E = {s, x, o, e, m, n, j, b, g, f} · x0 = C0 · Xm 
 | Rutina | Tipo | Descripción |
 |---|---|---|
 | RobotCelda | clase | Autómata del robot visto desde fuera (INICIANDO, DISPONIBLE, OCUPADO, ERROR) + ejecución de cada orden + cinta + voz. |
-| main | rutina | conecta con el Ned2 y ejecuta el bucle; al salir deja 00. |
-| informar | rutina | escribe el estado externo en DO2 (bit 1) y DO1 (bit 0). |
+| main | rutina | busca el Ned2 en la red, conecta y ejecuta el bucle; al salir deja 00. |
+| informar | rutina | Escribe el estado externo en DO2 (bit 1) y DO1 (bit 0). Los dos pines no cambian a la vez: primero se BAJAN los que pasan a LOW y después se SUBEN los que pasan a HIGH, para que el estado intermedio sea siempre 00 y nunca 11 (ERROR). |
 | _leer_bits | rutina | lectura de DI3 DI2 DI1 como número 0..7 (bit2*4 + bit1*2 + bit0). |
 | leer_orden | rutina | dos lecturas separadas 50 ms; se repite hasta que coinciden. |
 | copiar_sensor | rutina | si el IR de la plataforma va al Ned2, lo copia en DO3. |
 | luz | rutina | color del anillo LED (sin parar el programa si falla). |
-| decir | rutina | El Ned2 dice la frase en inglés (say, idioma 0). say usa Google TTS: el ROBOT necesita Internet. Si falla una vez, se avisa y a partir de ahí la frase solo se escribe. |
+| decir | rutina | El Ned2 dice la frase en inglés (say, idioma 0). say usa Google TTS: el ROBOT necesita Internet (LAN de la mesa). Si falla 2 veces seguidas, se avisa y a partir de ahí la frase solo se escribe en la terminal. |
 | atender_cinta | rutina | para la cinta cuando ha pasado T_EVACUAR_PALLET. |
 | _pallet | rutina | deja la pieza en el hueco libre; al 3º enciende la cinta. |
 | ejecutar | rutina | Ejecuta una orden ya aceptada (estado OCUPADO): color, frase y movimientos fase a fase. Entre fases atiende la cinta. Las excepciones de pyniryo suben a bucle(). |
@@ -353,30 +361,65 @@ X = {C0, C1, C2, C3, C4} · E = {s, x, o, e, m, n, j, b, g, f} · x0 = C0 · Xm 
 
 | Rutina | Tipo | Descripción |
 |---|---|---|
-| cargar_posiciones | rutina | Lee las poses enseñadas (x, y, z en m; roll, pitch, yaw en rad). 'HOME' se acepta como sinónimo antiguo de 'ESPERA'. |
+| normalizar | rutina | Admite los dos formatos de posiciones.json: antiguo "PLAT": [x, y, z, roll, pitch, yaw] nuevo "PLAT": {"articulaciones": [6], "encima": [6], "pose": [6]} |
+| cargar_posiciones | rutina | Lee posiciones.json. 'HOME' se acepta como sinónimo de 'ESPERA'. |
+| crear_pose | rutina | PoseObject [x, y, z, roll, pitch, yaw] con el MISMO convenio con el que get_pose() las devuelve (metadatos v1). En pyniryo >= 1.2 PoseObject usa por defecto el convenio v2, que gira la pinza. |
+| leer_articulaciones | rutina | los 6 ángulos actuales como lista (JointsPosition en 1.2, lista en 1.1). |
+| mover_articulaciones | rutina | movimiento articular (move + JointsPosition en 1.2, move_joints en 1.1). |
 | RobotNed2Real | clase | Acceso al Ned2 real y a su cinta mediante pyniryo. |
 | conectar | rutina | abre la conexión TCP (puerto 40001) con el Ned2. |
-| _pose | rutina | PoseObject del lugar enseñado. |
-| _mover | rutina | movimiento a una pose (API nueva 'move' o antigua 'move_pose'). |
-| iniciar | rutina | Calibración automática, detección de la pinza, velocidad de trabajo, activación de la cinta (parada) e ir a ESPERA. |
-| ir_espera | rutina | pose ESPERA enseñada (o la de reposo de fábrica). |
-| coger | rutina | se sitúa encima, abre, baja, cierra la pinza y sube. |
-| dejar | rutina | se sitúa encima, baja, abre la pinza y sube. |
+| _lugar | rutina | datos del lugar enseñado (o error claro si falta). |
+| _mover_pose | rutina | movimiento a una pose (API nueva 'move' o antigua 'move_pose'). |
+| iniciar | rutina | Calibración automática, detección de la pinza, velocidad de trabajo, volumen, activación de la cinta (parada) e ir a ESPERA. |
+| ir_espera | rutina | posición ESPERA enseñada (o la de reposo de fábrica). |
+| coger | rutina | se sitúa encima, abre, baja, cierra la pinza y sube (por articulaciones). |
+| dejar | rutina | se sitúa encima, baja, abre la pinza y sube (por articulaciones). |
 | cinta | rutina | Arranca (True) o para (False) la cinta conectada al Ned2. |
 | sensor_plataforma | rutina | lee el sensor IR de Niryo (puerto C = DI5). |
 | luz | rutina | color fijo del anillo LED (si el firmware lo permite). |
 | cerrar | rutina | para la cinta y cierra la conexión. |
 
+### red_ned2.py
+
+| Rutina | Tipo | Descripción |
+|---|---|---|
+| responde | rutina | True si en ip:40001 hay un servidor escuchando (el de pyniryo). |
+| ips_del_pc | rutina | Direcciones IPv4 del PC (sin 127.x). Usa el truco de "conectar" un socket UDP (no envía nada) y el nombre del equipo. |
+| redes_a_explorar | rutina | la subred /24 de cada IP del PC (no las 169.254.x.x, que son 65 000 direcciones). |
+| explorar | rutina | Prueba el puerto 40001 en todas las direcciones de las redes (64 a la vez: unos 2 s por red /24). |
+| leer_ultima | rutina | IP guardada la última vez (o None). |
+| guardar_ultima | rutina | recuerda la IP para la próxima vez. |
+| olvidar_ultima | rutina | borra la IP guardada. |
+| elegir | rutina | con un robot pide confirmación; con varios, que se elija uno. |
+| obtener_ip | rutina | Devuelve la IP del Ned2 que hay que usar (ver cabecera). |
+
 ### ensenar_posiciones.py
 
 | Rutina | Tipo | Descripción |
 |---|---|---|
-| cargar | rutina | lee posiciones.json si existe. |
+| cargar | rutina | lee posiciones.json si existe (dict lugar -> valor tal cual). |
 | guardar | rutina | escribe posiciones.json (una línea por lugar). |
-| ensenar | rutina | Para cada lugar pide colocar el brazo a mano y guarda la pose. |
-| alcanzable | rutina | Pregunta al Ned2 (cinemática inversa) si puede llegar a la pose SIN moverse. Devuelve (True, "") o (False, motivo). |
-| probar | rutina | Para cada lugar comprueba si la pose y la pose 5 cm por encima son alcanzables. Si lo son (y no es solo_comprobar), mueve el robot 5 cm por ENCIMA. Si un movimiento falla, lo indica y sigue con el siguiente lugar en vez de abortar. |
-| main | rutina | conecta con el Ned2 y ejecuta la opción elegida. |
+| salto | rutina | mayor diferencia entre dos juegos de articulaciones (rad). |
+| calcular_encima | rutina | Articulaciones con la pinza ALTURA_APROXIMACION más arriba que 'pose', calculadas por el propio Ned2 (cinemática inversa) en el momento de enseñar, con el brazo justo ahí. |
+| pose_lista | rutina | PoseObject -> [x, y, z, roll, pitch, yaw] redondeada. |
+| preparar | rutina | calibra (si hace falta) y detecta la pinza, como hace la celda al arrancar. |
+| ensenar | rutina | Para cada lugar pide colocar el brazo a mano y guarda sus articulaciones, las de encima y la pose. |
+| convertir | rutina | Pasa los lugares que solo tienen la pose antigua al formato nuevo, pidiendo al Ned2 la cinemática inversa. Los que no se puedan convertir hay que enseñarlos otra vez. |
+| comprobar | rutina | Revisa posiciones.json SIN conectar con el robot: que estén todos los lugares en el formato nuevo y dentro de los límites articulares del Ned2. |
+| probar | rutina | Recorre los lugares como lo hará la celda: va ENCIMA de cada uno y, si se pide, baja al punto y vuelve a subir. Si un movimiento falla, lo indica y sigue con el siguiente. |
+| main | rutina | conecta con el Ned2 (si hace falta) y ejecuta la opción elegida. |
+
+### analisis_composicion.py
+
+| Rutina | Tipo | Descripción |
+|---|---|---|
+| preparar | rutina | lista de (nombre, f, alfabeto, x0, Xm) de cada autómata. |
+| siguiente | rutina | estado compuesto tras el evento e, o None si algún autómata que lo tiene no lo admite. |
+| componer | rutina | estados y transiciones alcanzables desde x0 (búsqueda en anchura). |
+| coaccesibles | rutina | estados desde los que se llega a uno marcado (todos los autómatas marcados). |
+| tabla_supervisor | rutina | para cada evento controlable, estados de cada autómata en que está habilitado (Γ). |
+| compartidos | rutina | autómatas que tienen cada evento en su alfabeto. |
+| analizar | rutina | devuelve un dict con todos los resultados. |
 
 ### modelos.py
 

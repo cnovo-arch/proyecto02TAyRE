@@ -37,7 +37,7 @@ int colocadas_sin_pallet = 0;
 void mundo() {
   if (!plat_ok && !bandeja.empty() && T_SIM >= t_reponer) { plat = bandeja.front(); bandeja.pop_front(); plat_ok = true; }
   if (cinta && T_SIM >= fin_cinta) { cinta = false; pallets_llenos.push_back(pallet); pallet.clear(); hay_pallet = false; }
-  sup.externo[4] = plat_ok ? 0 : 1;                               // FC-51: LOW = pieza
+  sup.externo[4] = plat_ok ? 1 : 0;                               // DO3 del Ned2: HIGH = pieza
   for (int k = 0; k < 2; k++) per.externo[2 + k] = (insp_ok[k] && insp[k].metal) ? 0 : 1;   // NPN: LOW = metal
 }
 
@@ -54,7 +54,18 @@ std::map<int, int> ordenes_ejecutadas;
 const unsigned long TM = 1500;     // ms por pick o place
 
 int leer_orden() { return (sup.salida[10] << 2) | (sup.salida[12] << 1) | sup.salida[11]; }
-void poner_estado(int e) { rob = e; sup.externo[2] = e & 1; sup.externo[3] = (e >> 1) & 1; }
+int pendiente_bits = -1; unsigned long t_bits = 0;
+void poner_estado(int e) {                 // como robot_ned2_io.py: primero baja bits, 400 ms después sube
+  rob = e;
+  if ((e & 1) == 0) sup.externo[2] = 0;
+  if ((e & 2) == 0) sup.externo[3] = 0;
+  pendiente_bits = e; t_bits = T_SIM + 400;   // el Ned2 tarda en cada digital_write
+}
+void aplicar_bits() {
+  if (pendiente_bits >= 0 && T_SIM >= t_bits) {
+    sup.externo[2] = pendiente_bits & 1; sup.externo[3] = (pendiente_bits >> 1) & 1; pendiente_bits = -1;
+  }
+}
 
 void coger_plat() {
   n_ordenes_m++;
@@ -126,6 +137,7 @@ void operador() {
 
 void paso() {
   mundo();
+  aplicar_bits();
   robot();
   operador();
   PL = &sup; SUP::loop();
@@ -146,6 +158,7 @@ int main(int argc, char** argv) {
   bool eco = argc > 2;
   sup.eco = per.eco = eco;
   PLACAS = {&sup, &per};
+  sup.externo[7] = 0;            // pulsador PALLET cableado con resistencia a GND: reposo LOW, pulsado HIGH
   PL = &sup; SUP::setup();
   PL = &per; PER::setup();
   poner_estado(0);
@@ -172,8 +185,24 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 300; i++) paso();
     CHECK(contiene("IR plataforma: PIEZA") && SUP::Estado[SUP::A_] == 1, "aviso del sensor IR y evento d");
     CHECK(rob == 0 && ordenes_ejecutadas.empty(), "en REPOSO no se da ninguna orden");
+    // Pulsadores: reposo leído al arrancar; prueba B; PALLET con reposo LOW; START con reposo HIGH
+    CHECK(contiene("Pulsadores (reposo): D5=HIGH D6=HIGH D7=LOW"), "lee el reposo de los pulsadores");
+    sup.entrada += "B";
+    for (int i = 0; i < 20; i++) paso();
+    sup.externo[6] = 0; for (int i = 0; i < 20; i++) paso();
+    sup.externo[6] = 1; for (int i = 0; i < 20; i++) paso();
+    CHECK(contiene("D6 STOP   -> LOW   PULSADO") && contiene("D6 STOP   -> HIGH  suelto"), "prueba B muestra los cambios");
+    CHECK(SUP::Estado[SUP::C_] == 0 && !contiene("(no se admite ahora)"), "en la prueba B los pulsadores no actuan");
+    for (int i = 0; i < 3000; i++) paso();
+    CHECK(contiene("Fin de la prueba de pulsadores"), "la prueba B termina sola");
+    sup.externo[7] = 1; for (int i = 0; i < 20; i++) paso();
+    sup.externo[7] = 0; for (int i = 0; i < 20; i++) paso();
+    CHECK(contiene("PALLET: solo cuando"), "pulsador con resistencia a GND (reposo LOW) funciona");
+    sup.externo[5] = 0; for (int i = 0; i < 20; i++) paso();      // START por pulsador
+    sup.externo[5] = 1;
+  } else {
+    sup.entrada += "S";
   }
-  sup.entrada += "S";
   correr_hasta([] { return SUP::Estado[SUP::C_] == 2 && rob == 1; }, 10000, "START -> calibrar -> MARCHA");
   if (esc == "modulos") correr_hasta([] { return pallet.size() == 1 && ocioso(); }, 30000, "la pieza puesta en REPOSO se procesa al dar START");
 

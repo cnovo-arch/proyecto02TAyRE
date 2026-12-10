@@ -1,1 +1,5 @@
 .venv/
+__pycache__/
+ultima_ip_ned2.txt
+pruebas_arduino/celda_sim
+pruebas_arduino/traza_*.txt

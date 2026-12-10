@@ -11,6 +11,8 @@
                 funciona T_EVACUAR_PALLET segundos
               - un fallo de movimiento da ERROR y 111 lo rearma
               - si el robot no puede hablar, la celda sigue funcionando
+              - los lugares se recorren por ARTICULACIONES (encima -> punto ->
+                pinza -> encima) y el formato antiguo (pose) sigue funcionando
  Uso: python test_robot_io.py
 ==============================================================================
 """
@@ -25,7 +27,11 @@ from pyniryo import PinID, PinState   # noqa: E402
 import robot_ned2_io as R             # noqa: E402
 from robot_ned2 import RobotNed2Real  # noqa: E402
 
-POS = {k: [0.2, 0.0, 0.1, 0.0, 1.57, 0.0] for k in ("ESPERA", "PLAT", "INSP1", "INSP2", "PAL1", "PAL2", "PAL3", "DESC")}
+LUG = ("ESPERA", "PLAT", "INSP1", "INSP2", "PAL1", "PAL2", "PAL3", "DESC")
+POS_ANTIGUAS = {k: [0.2, 0.0, 0.1, 0.0, 1.57, 0.0] for k in LUG}          # formato antiguo: pose
+POS = {k: {"articulaciones": [i * 0.1, -0.3, 0.2, 0.0, -1.4, 0.0],           # formato nuevo
+           "encima": [i * 0.1, -0.2, 0.1, 0.0, -1.4, 0.0], "pose": POS_ANTIGUAS[k]}
+       for i, k in enumerate(LUG)}
 
 
 class SupervisorFalso:
@@ -74,13 +80,28 @@ class NiryoFalso:
         self.n_pick += 1
         if self.n_pick == self.fallar_en:
             raise RuntimeError("Command PICK KO : collision detected")
-        self.mov.append("coger")
+        self.mov.append("pick")
 
     def place(self, pose):
-        self.mov.append("dejar")
+        self.mov.append("place")
 
-    def move(self, pose):
-        self.mov.append("mover")
+    def move(self, pos):
+        if type(pos).__name__ == "JointsPosition":
+            self.mov.append(("art", [round(a, 3) for a in pos]))
+        else:
+            self.mov.append("pose")
+
+    def grasp_with_tool(self):
+        self.n_pick += 1
+        if self.n_pick == self.fallar_en:
+            raise RuntimeError("Command GRASP KO : collision detected")
+        self.mov.append("cerrar")
+
+    def release_with_tool(self):
+        self.mov.append("abrir")
+
+    def set_volume(self, v):
+        self.volumen = v
 
     def say(self, texto, idioma):
         if not self.habla:
@@ -106,18 +127,17 @@ class NiryoFalso:
     def update_tool(self): pass
     def set_learning_mode(self, v): pass
     def set_arm_max_velocity(self, v): pass
-    def release_with_tool(self): pass
     def clear_collision_detected(self): pass
     def led_ring_turn_off(self): pass
     def close_connection(self): pass
 
 
-def montar(ordenes, **kw):
+def montar(ordenes, pos=None, **kw):
+    pos = POS if pos is None else pos
     sup = SupervisorFalso(ordenes)
     niryo = NiryoFalso(sup, **kw)
-    driver = RobotNed2Real("0.0.0.0", POS)
+    driver = RobotNed2Real("0.0.0.0", pos)
     driver.robot = niryo
-    driver.pos = POS
     lugares = []
     for nombre in ("coger", "dejar"):
         original = getattr(driver, nombre)
@@ -158,6 +178,17 @@ def main():
     assert R.AZUL in [list(c) for c in niryo.luces] and R.MAGENTA in [list(c) for c in niryo.luces]
     print("OK  calibrar, 3 piezas al pallet + cinta 12 s, 2 al cubo, sin voz")
 
+    # 1a) cada lugar se recorre por articulaciones: encima -> abrir -> punto -> cerrar -> encima
+    art = lambda k, c: ("art", [round(a, 3) for a in POS[k][c]])   # noqa: E731
+    i = niryo.mov.index(art("PLAT", "encima"))
+    assert niryo.mov[i:i + 5] == [art("PLAT", "encima"), "abrir", art("PLAT", "articulaciones"), "cerrar",
+                                  art("PLAT", "encima")], niryo.mov[i:i + 5]
+    i = niryo.mov.index(art("INSP1", "encima"), i)
+    assert niryo.mov[i:i + 4] == [art("INSP1", "encima"), art("INSP1", "articulaciones"), "abrir",
+                                  art("INSP1", "encima")], niryo.mov[i:i + 4]
+    assert "pick" not in niryo.mov and "place" not in niryo.mov and "pose" not in niryo.mov
+    print("OK  movimientos por articulaciones (sin cinemática inversa)")
+
     # 1b) el sensor IR de la plataforma (DI5) se copia en DO3, también antes de START
     niryo.pieza_plat = True
     celda.paso()
@@ -179,6 +210,20 @@ def main():
     assert celda.estado == R.DISPONIBLE and lugares[-2:] == ["coger PLAT", "dejar INSP1"], lugares
     assert "Fetching a piece for inspection one" in niryo.frases and "Calibrating" in niryo.frases
     print("OK  fallo de movimiento -> ERROR -> 111 -> sigue; frases en inglés")
+
+    # 3) posiciones.json antiguo (solo pose): sigue funcionando con pick / place
+    sup, niryo, celda, lugares, log = montar([R.ORD_INICIAR, R.ORD_M, R.ORD_J], pos=POS_ANTIGUAS)
+    correr(celda, sup)
+    assert celda.estado == R.DISPONIBLE and niryo.mov.count("pick") == 2 and niryo.mov.count("place") == 2, niryo.mov
+    print("OK  formato antiguo de posiciones (pose) con pick / place")
+
+    # 4) la voz solo se desactiva tras 2 fallos seguidos
+    sup, niryo, celda, lugares, log = montar([])
+    celda.decir("one")
+    assert celda.voz, "un fallo suelto no desactiva la voz"
+    celda.decir("two")
+    assert not celda.voz
+    print("OK  voz: se desactiva tras 2 fallos seguidos")
     print("\nTODAS LAS PRUEBAS DEL ROBOT SUPERADAS")
 
 

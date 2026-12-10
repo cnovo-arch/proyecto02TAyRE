@@ -23,7 +23,7 @@
                          │  ▲
           DI1-DI3 (orden)│  │DO1-DO2 (estado)
                          ▼  │
-                       Ned2 ◄──Ethernet── PC: python robot_ned2_io.py (aro LED + voz en inglés + cinta)
+                       Ned2 ◄──LAN de la mesa (router + Internet)──► PC: python robot_ned2_io.py (aro LED + voz + cinta)
 ```
 
 | Programa | Dónde se ejecuta | Qué hace |
@@ -31,9 +31,11 @@
 | `arduino/supervisor/supervisor.ino` | **Arduino SUPERVISOR** | Los autómatas de la celda (G_C, G_A, G_P, G_L y copias de G_R, G_I1 y G_I2), elige la siguiente orden del robot, lee el sensor IR y atiende al operador |
 | `arduino/periferico/periferico.ino` | **Arduino PERIFÉRICO** | G_I1 y G_I2: 7 s de medida con cada sensor y sorteo de calidad; responde por I2C |
 | `robot_ned2_io.py` (+ `robot_ned2.py`) | **PC** conectado al Ned2 | G_R: lee la orden por DI1–DI3, mueve el robot, informa por DO1–DO2, pone el aro del color de cada acción, dice en inglés lo que hace y mueve la cinta |
-| `ensenar_posiciones.py` | PC | Enseñar y comprobar las poses (`posiciones.json`) |
+| `ensenar_posiciones.py` | PC | Enseñar y comprobar los puntos de trabajo (`posiciones.json`, en articulaciones) |
+| `buscar_ned2.py` (+ `red_ned2.py`) | PC | Busca el Ned2 en la LAN de la mesa, guarda su IP y prueba la voz |
+| `analisis_composicion.py` | PC | Composición de los 7 autómatas: estados, bloqueo y tabla del supervisor |
 | `modelos.py`, `jflap/` | PC | El modelo formal (los 7 autómatas) y los ficheros de JFLAP |
-| `test_robot_io.py`, `pruebas_arduino/` | PC | Pruebas sin hardware |
+| `test_robot_io.py`, `test_red_y_posiciones.py`, `pruebas_arduino/` | PC | Pruebas sin hardware |
 
 Cada proceso es un **autómata finito determinista (máquina de Moore)**, definido en `modelos.py` y en JFLAP (`jflap/*.jff`). El Supervisor implementa las mismas funciones de transición (`F_Alimentador`, `F_Robot`, ...); `pruebas_arduino/` comprueba que coinciden.
 
@@ -50,7 +52,7 @@ Cada proceso es un **autómata finito determinista (máquina de Moore)**, defini
 | Pallet lleno | naranja | "Pallet full. Conveyor on" … "Please place an empty pallet" |
 | Fallo | rojo intermitente | "Error. Please restart the cell" |
 
-> La voz usa la función `say()` del Ned2 (Google TTS): **el robot necesita Internet** (conectadlo a la Wi-Fi del aula desde Niryo Studio o a un router con Internet). Si no tiene, el programa lo avisa una vez y sigue: las frases se escriben en la terminal y el aro funciona igual.
+> La voz usa la función `say()` del Ned2 (Google TTS): **el robot necesita Internet**. Por eso el Ned2 y el PC van a la **LAN de la mesa** (`docs/CABLEADO.md`, apartado 6). `python buscar_ned2.py` lo comprueba. Si no tiene Internet, el programa lo avisa y sigue: las frases se escriben en la terminal y el aro funciona igual.
 
 ---
 
@@ -58,7 +60,7 @@ Cada proceso es un **autómata finito determinista (máquina de Moore)**, defini
 
 1. Instalad **Python 3.8 o superior** y el **Arduino IDE**.
 2. Abrid una terminal en la carpeta e instalad las librerías: `pip install -r requirements.txt`
-3. Prueba sin robot: `python test_robot_io.py`. Debe terminar con `TODAS LAS PRUEBAS DEL ROBOT SUPERADAS`.
+3. Pruebas sin robot: `python test_robot_io.py` y `python test_red_y_posiciones.py`. Deben terminar con `TODAS LAS PRUEBAS ... SUPERADAS`.
 4. (Opcional, necesita `g++`) Prueba de los dos Arduino juntos sin hardware: mirad `pruebas_arduino/LEEME.md`.
 
 ## 2. Cableado
@@ -76,14 +78,15 @@ Seguid **`docs/CABLEADO.md`** con `docs/diagramas/cableado_protoboard.png` y `do
 - **Sensor IR de la plataforma:**
   - el sensor (cilindro amarillo) va al Ned2, que lo lee como DI5;
   - **DO3 del Ned2 a D4** del Supervisor.
-- **Cable Ethernet** PC–Ned2 y **USB** de los dos Arduino al PC.
+- **Pulsadores** (opcionales) en D5, D6 y D7: `docs/diagramas/pulsadores.png`. Se prueban con la tecla **B**.
+- **Ned2 y PC a la LAN de la mesa** (con DHCP activado en el robot) y **USB** de los dos Arduino al PC.
 
 ## 3. Cargar los programas
 
 1. En el **Periférico**: abrid `arduino/periferico/periferico.ino` y pulsad Subir.
 2. En el **Supervisor**: abrid `arduino/supervisor/supervisor.ino` y pulsad Subir. Ya viene con `SENSOR_ACTIVO_BAJO = false`, porque el sensor IR llega desde DO3 del Ned2.
 3. En `config.py`:
-   - la IP del robot (`169.254.200.200` por cable);
+   - la IP del robot: `NED2_IP = "auto"` (la busca sola en la LAN; o poned la IP fija que da Niryo Studio);
    - `SENSOR_PLATAFORMA_EN = "NED2"`, que ya viene así, y `SENSOR_PLATAFORMA_ACTIVO_BAJO` según cómo cambie DI5;
    - `CINTA_SENTIDO_ADELANTE`.
 
@@ -109,7 +112,7 @@ Origen en el eje del robot. X va hacia el operador e Y hacia su derecha, que son
    - **Caja del detector**, con la bobina 1 en INSP1 y la 2 en INSP2.
    - **Cubo de descarte.**
    - **Cinta**, con los **topes negros** que dejan el pallet siempre en el mismo sitio y un **tope al final** para que el pallet lleno no se caiga.
-5. **Comprobación:** con `python ensenar_posiciones.py --probar` el robot pasa 5 cm por encima de cada punto. Si alguno no coincide, `python ensenar_posiciones.py PLAT` (por ejemplo) lo vuelve a enseñar a mano y actualiza `posiciones.json`.
+5. **Comprobación:** con `python ensenar_posiciones.py --probar` el robot va encima de cada punto y, si queréis, baja. Si alguno no coincide, `python ensenar_posiciones.py PLAT` (por ejemplo) lo vuelve a enseñar a mano y actualiza `posiciones.json`.
 
 ### 4.2 Justificación del layout (texto base para el informe)
 - **Todos los puntos están dentro del alcance del Ned2** (44 cm) y casi todos en la zona óptima de 15–30 cm.
@@ -126,10 +129,13 @@ Origen en el eje del robot. X va hacia el operador e Y hacia su derecha, que son
 
 ## 5. Poses del robot
 
-1. Encended el Ned2 y conectad el cable Ethernet.
-2. `python ensenar_posiciones.py --comprobar`: dice qué poses son alcanzables, sin mover el robot.
-3. Las que fallen, volved a enseñarlas a mano: `python ensenar_posiciones.py ESPERA PLAT INSP1 ...`. Poned la **pinza vertical**, a la altura de la pieza, y pulsad Enter.
-4. `python ensenar_posiciones.py --probar`, hasta que diga **«todas las poses OK»**.
+Ahora cada punto se guarda como **ángulos de las articulaciones** (agarre y 6 cm por encima) y el robot se mueve con movimientos articulares. No usa la cinemática inversa, así que **los puntos ya no salen "no alcanzables" al día siguiente** y solo se enseñan una vez.
+
+1. Encended el Ned2 y comprobad la red: `python buscar_ned2.py`.
+2. `python ensenar_posiciones.py --comprobar` (no necesita el robot). Con el `posiciones.json` antiguo dirá `formato antiguo` en todos los puntos.
+3. **Una sola vez:** `python ensenar_posiciones.py --convertir`. Pasa cada pose antigua a articulaciones. Los puntos que no pueda convertir los dice al final: enseñadlos a mano con `python ensenar_posiciones.py PLAT INSP1 ...` (pinza vertical, a la altura de la pieza, y Enter).
+4. `python ensenar_posiciones.py --probar`, hasta que diga **«todos los lugares OK»**.
+5. `--comprobar` otra vez: todos `OK`. A partir de aquí no hace falta repetirlo cada día.
 
 ## 6. Puesta en marcha
 
@@ -156,17 +162,23 @@ Origen en el eje del robot. X va hacia el operador e Y hacia su derecha, que son
 | `X` | STOP: el robot acaba lo que tenga y no recibe más órdenes |
 | `C` | Pallet vacío colocado (solo cuando la cinta ya ha sacado el lleno) |
 | `E` | Estado de todos los autómatas e informe de producción |
+| `T` | Prueba de los cables al Ned2 (solo en REPOSO) |
+| `B` | Prueba de los pulsadores durante 15 s |
+
+Los pulsadores START (D5), STOP (D6) y PALLET (D7) hacen lo mismo que `S`, `X` y `C`.
 
 | Síntoma | Solución |
 |---|---|
-| `Unable to connect to the robot : timed out` | Robot apagado, cable Ethernet o IP equivocada en `config.py`. |
+| `Unable to connect to the robot : timed out` o `No hay ningún Ned2 en la red` | Robot apagado, cable fuera de la toma, DHCP sin activar en el robot o PC en otra red. `python buscar_ned2.py --olvidar` vuelve a buscarlo. Si Niryo Studio lo ve, usad su IP: `--ip 192.168.x.y`. |
+| Los puntos salen "no alcanzables" | `posiciones.json` está en el formato antiguo: `python ensenar_posiciones.py --convertir` (apartado 5). |
+| Los pulsadores no hacen nada | Escribid **B** y pulsad: si no sale nada, seguid `docs/CABLEADO.md` (pulsadores). |
 | `El robot no acepta la orden` | ¿Está en marcha `robot_ned2_io.py`? Revisad los cables DI y el **GND común**. |
 | El Supervisor muestra `Robot: 11 ERROR` | El robot ha fallado un movimiento. Retirad las piezas y escribid **S**: recalibra y sigue. |
 | Habéis tenido que relanzar `robot_ned2_io.py` con el pallet a medias | Lanzadlo con `--hueco N`, el número que indica el Supervisor en el mensaje de FALLO; si no, dejaría la pieza encima de otra. |
 | `El periferico no responde por I2C` | Cables A4, A5 y GND entre los Arduino. El Periférico debe tener cargado `periferico.ino`. |
 | Siempre (o nunca) detecta metal | Medid el negro del sensor (apartado 3 de `CABLEADO.md`) y revisad `SENSOR_ACTIVO_BAJO` en `periferico.ino`. |
 | No detecta las piezas de la plataforma | Mirad DI5 en Niryo Studio. Ajustad `SENSOR_PLATAFORMA_ACTIVO_BAJO` en `config.py` y revisad el cable de DO3 a D4. `robot_ned2_io.py` tiene que estar en marcha, porque es el que copia el sensor. |
-| El robot no habla | El Ned2 no tiene Internet. El aro y la celda funcionan igual. |
+| El robot no habla | El Ned2 no tiene Internet: `python buscar_ned2.py` lo comprueba. Si tiene la IP `169.254.200.200`, no está en la LAN de la mesa (activad DHCP). El aro y la celda funcionan igual. |
 | El pallet sale hacia el lado contrario | `CINTA_SENTIDO_ADELANTE` en `config.py`. |
 
 ---

@@ -10,11 +10,15 @@
 //   - da órdenes al robot Ned2 por 3 bits (pines 12, 11, 10 -> DI2, DI1, DI3)
 //     y lee su estado por 2 bits (pines 3, 2 <- DO2, DO1)
 //   - recibe el sensor IR de la plataforma (está en el Ned2, que lo copia en DO3 -> pin 4)
+//   - avisa al Ned2 de que hay un pallet vacío nuevo (pin 8 -> AI1) para que lo diga por voz
 //   - el operador manda desde el Monitor Serie (9600 baudios):
 //       S = START (marcha / reanudar / rearme)   X = STOP
 //       C = pallet vacío colocado                E = estado e informe
 //       T = prueba de los cables al Ned2 (solo en REPOSO)
-//     (opcional: pulsadores a GND en los pines 5, 6 y 7)
+//       B = prueba de los pulsadores (15 s: muestra cada cambio de D5, D6, D7)
+//     (opcional: pulsadores START, STOP y PALLET en los pines 5, 6 y 7. Valen
+//      con resistencia a +5 V o a GND, o sin resistencia: al arrancar se lee
+//      su nivel de REPOSO y una pulsación es el cambio a la otra tensión)
 //
 // MODELO DES (el mismo de jflap/*.jff). Cada proceso es un autómata
 // G = (X, E, f, x0, Xm). Un evento ocurre en TODOS los autómatas que lo
@@ -49,6 +53,9 @@
 //     000 sin orden  001 m  010 n  011 j  100 b  101 g  110 f  111 i (calibrar/rearmar)
 //   Estado (Ned2 -> Arduino, DO2 DO1):
 //     00 INICIANDO  01 DISPONIBLE  10 OCUPADO  11 ERROR
+//   Aviso de pallet nuevo (Arduino pin 8 -> AI1, entrada analógica): 5 V desde que se acepta c
+//     (P4 -> P0) hasta que entra la primera pieza (P0 -> P1). El robot lo dice
+//     por voz en el flanco de subida. Es solo una salida: no cambia el modelo.
 //   Protocolo: con el robot DISPONIBLE el Supervisor pone la orden; el robot
 //   la lee y pasa a OCUPADO; el Supervisor la retira (000); el robot termina,
 //   comprueba que ve 000 y vuelve a DISPONIBLE -> fin de la orden.
@@ -68,9 +75,10 @@
 const int Pin_Rob_Bit0 = 2;      // entrada <- DO1 del Ned2 (bit 0 del estado del robot)
 const int Pin_Rob_Bit1 = 3;      // entrada <- DO2 del Ned2 (bit 1)
 const int Pin_Sensor   = 4;      // entrada <- DO3 del Ned2 (copia del sensor IR de la plataforma)
-const int Pin_Start    = 5;      // entrada <- pulsador START a GND (opcional)
-const int Pin_Stop     = 6;      // entrada <- pulsador STOP a GND (opcional)
-const int Pin_Pallet   = 7;      // entrada <- pulsador PALLET a GND (opcional)
+const int Pin_Start    = 5;      // entrada <- pulsador START  (opcional)
+const int Pin_Stop     = 6;      // entrada <- pulsador STOP   (opcional)
+const int Pin_Pallet   = 7;      // entrada <- pulsador PALLET (opcional)
+const int Pin_Aviso_Pallet = 8;  // salida  -> AI1 del Ned2 (pallet vacío colocado: el robot lo dice)
 const int Pin_Ord_Bit2 = 10;     // salida  -> DI3 del Ned2 (bit 2 de la orden)
 const int Pin_Ord_Bit0 = 11;     // salida  -> DI1 del Ned2 (bit 0)
 const int Pin_Ord_Bit1 = 12;     // salida  -> DI2 del Ned2 (bit 1)
@@ -87,6 +95,8 @@ const unsigned long T_MAX_MEDIDA    = 30000UL;   // watchdog: un puesto midiendo
 const unsigned long T_AVISO_ORDEN   = 5000UL;    // aviso si el robot no acepta una orden
 const unsigned long T_ESTABLE_ROBOT = 150UL;     // ms que debe mantenerse un estado del robot para aceptarlo
 const unsigned long T_ESTABLE_INICIANDO = 1500UL; // 00 aparece de paso al cambiar DO2 y DO1: solo vale si dura 1,5 s
+const unsigned long T_ANTIRREBOTE   = 30UL;      // ms entre lecturas de los pulsadores
+const unsigned long T_PRUEBA_PULSADORES = 15000UL; // ms que dura la prueba B
 
 // Estados externos del robot (DO2 DO1)
 const int ROB_INICIANDO = 0, ROB_DISPONIBLE = 1, ROB_OCUPADO = 2, ROB_ERROR = 3;
@@ -128,6 +138,13 @@ int  NResultados = 0;
 int  EnMano = -1;                    // puesto de la pieza que lleva el robot
 int  HuecoDestino = 0;               // hueco del pallet al que va la pieza
 
+// Pulsadores (START, STOP, PALLET)
+const int  Pin_Pulsador[3] = {Pin_Start, Pin_Stop, Pin_Pallet};
+const char Letra_Pulsador[3] = {'S', 'X', 'C'};
+int  Reposo_Pulsador[3];             // nivel leído al arrancar, sin pulsar (HIGH o LOW)
+int  Estable_Pulsador[3];            // último nivel estable (tras el antirrebote)
+unsigned long T_Fin_Prueba_Pulsadores = 0;   // > millis() mientras dura la prueba B
+
 // Producción
 int NumPiezas = 0, Empacadas = 0, Descartadas = 0, DescMetal = 0, DescCalidad = 0, Pallets = 0;
 unsigned long T_Total_Ciclos = 0;
@@ -153,6 +170,8 @@ void Procesar_Cola();
 void Condiciones();
 char Politica();
 void Captura_Operador();
+char Captura_Pulsadores();
+void Inicia_Pulsadores();
 void Captura_Robot();
 void Captura_Periferico();
 void Captura_Tiempos();
@@ -176,16 +195,16 @@ void setup()
   pinMode(Pin_Rob_Bit0, INPUT);
   pinMode(Pin_Rob_Bit1, INPUT);
   pinMode(Pin_Sensor, SENSOR_ACTIVO_BAJO ? INPUT_PULLUP : INPUT);
-  pinMode(Pin_Start, INPUT_PULLUP);
-  pinMode(Pin_Stop, INPUT_PULLUP);
-  pinMode(Pin_Pallet, INPUT_PULLUP);
   pinMode(Pin_Ord_Bit0, OUTPUT);
   pinMode(Pin_Ord_Bit1, OUTPUT);
   pinMode(Pin_Ord_Bit2, OUTPUT);
+  pinMode(Pin_Aviso_Pallet, OUTPUT);
+  digitalWrite(Pin_Aviso_Pallet, LOW);       // sin aviso de pallet nuevo
   Escribir_Orden(0);                         // empieza sin orden: 000
   Wire.begin();                              // sin dirección: MAESTRO del bus I2C
   Wire.setWireTimeout(25000, true);          // si el periférico no está, no se queda colgado (25 ms)
   Serial.begin(9600);
+  Inicia_Pulsadores();                       // lee el nivel de reposo de D5, D6 y D7
   for (int k = 0; k < N_AUT; k++) {          // x0 de todos los autómatas
     Estado[k] = 0;
     T_Entrada[k] = millis();
@@ -312,6 +331,7 @@ int F_Transicion(int k, int x, char e)
 // Rutina: Habilitado - true si TODOS los autómatas que tienen 'e' lo admiten
 bool Habilitado(char e)
 {
+  if ((e == 'm' || e == 'n') && Estado[L_] == 2) return false;   // objetivo cumplido: no se cargan más piezas
   for (int k = 0; k < N_AUT; k++)
     if (strchr(ALFABETO[k], e) != NULL && F_Transicion(k, Estado[k], e) < 0)
       return false;
@@ -447,6 +467,7 @@ void Acciones_Entrada(int k)
   if (k == C_) {
     if (x == 1) {                                      // C1 INICIANDO
       Serial.println(F(">> INICIANDO: calibrando el robot y vaciando INSP1 / INSP2"));
+      digitalWrite(Pin_Aviso_Pallet, LOW);
       Enviar_Prob(PROB_FALLO_CALIDAD);
       Encolar('i', '-');
     } else if (x == 2) {                               // C2 MARCHA
@@ -465,19 +486,25 @@ void Acciones_Entrada(int k)
       Serial.println(Estado[P_] <= 2 ? Estado[P_] + 1 : 1);
     }
   } else if (k == P_) {
-    if (x == 3) {                                      // P3 EVACUANDO
+    if (x == 0) {                                      // P0: pallet vacío nuevo (c)
+      digitalWrite(Pin_Aviso_Pallet, HIGH);            // el robot lo dice por voz
+      Serial.println(F(">> Pallet nuevo colocado: se sigue empacando (aviso al robot por D8 -> AI1)"));
+    } else if (x == 1) {                               // primera pieza en el pallet nuevo
+      digitalWrite(Pin_Aviso_Pallet, LOW);
+    } else if (x == 3) {                               // P3 EVACUANDO
       Pallets++;
       Evacuando = true;
       T_Fin_Evacuacion = millis() + T_EVACUAR;
       Serial.print(F(">> PALLET ")); Serial.print(Pallets);
       Serial.println(F(" COMPLETO: la cinta lo saca (12 s)"));
       Informe();
-    } else if (x == 4) {                               // P4 SIN_PALLET
+    } else if (x == 4 && Estado[L_] != 2) {            // P4 SIN_PALLET (si aún no hay 2 pallets)
       Serial.println(F(">> Ponga un pallet VACIO entre los topes de la cinta y escriba C"));
     }
   } else if (k == L_ && x == 2) {                      // L2 OBJETIVO
     Serial.print(F(">> OBJETIVO CUMPLIDO: 2 pallets. Piezas descartadas: "));
     Serial.println(Descartadas);
+    Serial.println(F(">> MISION TERMINADA: ya no se cargan mas piezas. Escriba X para parar y E para ver el informe."));
   }
 }
 
@@ -513,25 +540,21 @@ char Politica()
 // CAPTURA DE EVENTOS
 //==============================================================================
 
-// Rutina: Captura_Operador - Monitor Serie (S X C E ?) y pulsadores opcionales
+// Rutina: Captura_Operador - Monitor Serie (S X C E T B ?) y pulsadores opcionales
 void Captura_Operador()
 {
-  static int Ant[3] = {HIGH, HIGH, HIGH};
-  static unsigned long T_Ult = 0;
   char c = 0;
   if (Serial.available() > 0) {
     c = Serial.read();
     if (c >= 'a' && c <= 'z') c = c - 'a' + 'A';       // acepta minúsculas
   }
-  if (millis() - T_Ult >= 30) {                        // pulsadores: flanco de bajada (antirrebote 30 ms)
-    T_Ult = millis();
-    const int Pines[3] = {Pin_Start, Pin_Stop, Pin_Pallet};
-    const char Letras[3] = {'S', 'X', 'C'};
-    for (int i = 0; i < 3; i++) {
-      int L = digitalRead(Pines[i]);
-      if (L == LOW && Ant[i] == HIGH) c = Letras[i];
-      Ant[i] = L;
-    }
+  char p = Captura_Pulsadores();                       // 'S', 'X', 'C' o 0
+  if (c == 0) c = p;
+  if (c == 'B') {
+    T_Fin_Prueba_Pulsadores = millis() + T_PRUEBA_PULSADORES;
+    Serial.println(F("PRUEBA DE PULSADORES (15 s): pulsad START (D5), STOP (D6) y PALLET (D7)."));
+    Serial.println(F("   Cada pulsacion debe dar 2 lineas (pulsar y soltar). Durante la prueba no actuan."));
+    return;
   }
   if (c == 'S' || c == 'X') {
     char e = (c == 'S') ? 's' : 'x';
@@ -549,6 +572,56 @@ void Captura_Operador()
   } else if (c == '?' || c == 'H') {
     Ayuda();
   }
+}
+
+// Rutina: Inicia_Pulsadores - INPUT_PULLUP y lectura del nivel de REPOSO de cada pulsador.
+// Con resistencia a +5 V (o sin resistencia) el reposo es HIGH y pulsar da LOW;
+// con resistencia a GND y el pulsador a +5 V el reposo es LOW y pulsar da HIGH.
+void Inicia_Pulsadores()
+{
+  for (int i = 0; i < 3; i++) pinMode(Pin_Pulsador[i], INPUT_PULLUP);
+  delay(20);                                           // que se carguen las entradas
+  Serial.print(F("Pulsadores (reposo):"));
+  for (int i = 0; i < 3; i++) {
+    Reposo_Pulsador[i] = digitalRead(Pin_Pulsador[i]);
+    Estable_Pulsador[i] = Reposo_Pulsador[i];
+    Serial.print(F(" D")); Serial.print(Pin_Pulsador[i]);
+    Serial.print(Reposo_Pulsador[i] == HIGH ? F("=HIGH") : F("=LOW"));
+  }
+  Serial.println(F("   (B = probarlos)"));
+}
+
+// Rutina: Captura_Pulsadores - cada 30 ms; una pulsación es pasar del nivel de
+// REPOSO al contrario con dos lecturas iguales (antirrebote). Devuelve la letra.
+char Captura_Pulsadores()
+{
+  static unsigned long T_Ult = 0;
+  static int Lectura_Ant[3] = {-1, -1, -1};
+  if (millis() - T_Ult < T_ANTIRREBOTE) return 0;
+  T_Ult = millis();
+  bool Prueba = (long)(T_Fin_Prueba_Pulsadores - millis()) > 0;
+  char Letra = 0;
+  for (int i = 0; i < 3; i++) {
+    int L = digitalRead(Pin_Pulsador[i]);
+    if (L == Lectura_Ant[i] && L != Estable_Pulsador[i]) {      // cambio estable
+      Estable_Pulsador[i] = L;
+      bool Pulsado = (L != Reposo_Pulsador[i]);
+      if (Prueba) {
+        Serial.print(F("   D")); Serial.print(Pin_Pulsador[i]);
+        Serial.print(i == 0 ? F(" START ") : (i == 1 ? F(" STOP  ") : F(" PALLET")));
+        Serial.print(L == HIGH ? F(" -> HIGH") : F(" -> LOW "));
+        Serial.println(Pulsado ? F("  PULSADO") : F("  suelto"));
+      } else if (Pulsado && Letra == 0) {
+        Letra = Letra_Pulsador[i];
+      }
+    }
+    Lectura_Ant[i] = L;
+  }
+  if (!Prueba && T_Fin_Prueba_Pulsadores != 0) {
+    T_Fin_Prueba_Pulsadores = 0;
+    Serial.println(F("   Fin de la prueba de pulsadores. Si un pulsador no ha dado lineas, mirad docs/CABLEADO.md"));
+  }
+  return Letra;
 }
 
 // Rutina: Captura_Robot - lee DO2 DO1 (estable 150 ms) y sigue el protocolo de órdenes
@@ -781,7 +854,7 @@ void Informe()
 void Ayuda()
 {
   Serial.println(F("Ordenes: S = START/reanudar/rearmar   X = STOP   C = pallet colocado   E = estado"));
-  Serial.println(F("         T = prueba de cables al Ned2 (solo en REPOSO)"));
+  Serial.println(F("         T = prueba de cables al Ned2 (solo en REPOSO)   B = prueba de pulsadores"));
 }
 
 // Rutina: Vigilar_Sensor - escribe "IR plataforma: PIEZA / vacia" cada vez que cambia
@@ -795,8 +868,8 @@ void Vigilar_Sensor()
   }
 }
 
-// Rutina: Prueba_Cables - pone DI1, DI2 y DI3 del Ned2 en HIGH de uno en uno
-// (3 s cada uno) para verlo en el panel DIGITAL I/O de Niryo Studio
+// Rutina: Prueba_Cables - pone DI1, DI2, DI3 y AI1 del Ned2 en HIGH de uno en
+// uno (3 s cada uno) para verlo en Niryo Studio o con probar_io_ned2.py
 void Prueba_Cables()
 {
   const int Codigos[3] = {1, 2, 4};
@@ -810,5 +883,9 @@ void Prueba_Cables()
     delay(3000);
   }
   Escribir_Orden(0);
-  Serial.println(F("   Fin de la prueba: DI1, DI2 y DI3 en LOW"));
+  digitalWrite(Pin_Aviso_Pallet, HIGH);
+  Serial.println(F("   pin D8 -> AI1 en HIGH (5 V) durante 3 s (aviso de pallet nuevo)"));
+  delay(3000);
+  digitalWrite(Pin_Aviso_Pallet, LOW);
+  Serial.println(F("   Fin de la prueba: DI1, DI2, DI3 y AI1 en LOW"));
 }

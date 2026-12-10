@@ -4,11 +4,12 @@ Es el mismo esquema que en las prácticas de IoT:
 - el **Arduino SUPERVISOR** es el maestro I2C (como en P03E04 y P04E01) y habla con el Ned2 por cables DI/DO (como en P04E02);
 - el **Arduino PERIFÉRICO** es el esclavo I2C con dirección 8 y lleva los dos sensores de metal.
 
-**No hay LEDs, resistencias ni zumbadores en la protoboard.** El estado se ve en el anillo LED del Ned2, que además dice en inglés lo que hace, y en el Monitor Serie del Supervisor.
+**No hay LEDs ni zumbadores en la protoboard** (solo las resistencias de los pulsadores, que son opcionales). El estado se ve en el anillo LED del Ned2, que además dice en inglés lo que hace, y en el Monitor Serie del Supervisor.
 
 Esquemas:
 - `diagramas/cableado_protoboard.png`: los dos Arduino, la protoboard, los sensores, la pila de 9 V y el I2C;
-- `diagramas/conexiones_ned2.png`: el Supervisor con el Ned2, el PC y la cinta.
+- `diagramas/conexiones_ned2.png`: el Supervisor con el Ned2, el PC y la cinta;
+- `diagramas/pulsadores.png`: los pulsadores START, STOP y PALLET con sus resistencias.
 
 > **Regla de oro:** cablead con **todo apagado**: robot apagado, Arduinos sin USB y pila sin conectar. Al final, **todos los GND unidos**: Supervisor, Periférico, Ned2, pila y sensores.
 
@@ -26,7 +27,7 @@ Elegid uno como **SUPERVISOR** y otro como **PERIFÉRICO** y ponedles una etique
 |---|---|---|
 | Arriba **+** | **+9 V de la pila** | Polo + de la pila y cable **marrón** de los dos sensores |
 | Arriba **−** | **GND** | Polo − de la pila y cable **azul** de los dos sensores |
-| Abajo **+** | Libre | No hace falta: el sensor IR va al Ned2 |
+| Abajo **+** | **+5 V del Supervisor** | Pin **5V** del Supervisor y las resistencias de los pulsadores |
 | Abajo **−** | **GND** | **GND** del Supervisor, **GND** del Periférico y **GND del Ned2** |
 
 - Unid los dos raíles **GND** (arriba y abajo) con un cable negro en un extremo de la protoboard.
@@ -45,7 +46,21 @@ Elegid uno como **SUPERVISOR** y otro como **PERIFÉRICO** y ponedles una etique
 | **D2** | **DO1** del Ned2 | Estado del robot, bit 0 |
 | **D3** | **DO2** del Ned2 | Estado del robot, bit 1 |
 | **D4** | **DO3** del Ned2 | Hay pieza en la plataforma: el robot copia aquí su sensor IR (apartado 5) |
-| D5 / D6 / D7 (opcional) | Pulsador START / STOP / PALLET, cada uno con su otra pata a GND | Si no ponéis pulsadores, se manda desde el Monitor Serie |
+| D5 / D6 / D7 (opcional) | Pulsador START / STOP / PALLET (ver abajo) | Si no ponéis pulsadores, se manda desde el Monitor Serie |
+| **5V** | Raíl **+** de abajo | Solo para las resistencias de los pulsadores |
+
+**Pulsadores (opcionales), ver `diagramas/pulsadores.png`.** Cada pulsador va encima del canal central de la protoboard. Para cada uno:
+1. El cable del pin (D5, D6 o D7) va a la columna de una pata, en la mitad de **abajo** (fila g).
+2. La resistencia (1 kΩ o 10 kΩ) va de esa misma columna (fila h) al raíl **+5 V de abajo**. Nunca al raíl + de arriba, que lleva 9 V.
+3. La pata **en diagonal**, en la mitad de **arriba**, va con un cable al raíl **GND**. En diagonal funciona aunque el pulsador esté girado 90°; con dos patas del mismo lado puede que estén siempre unidas por dentro.
+4. Ese raíl GND tiene que estar unido al **GND del Supervisor**. Si la protoboard tiene los raíles partidos por la mitad (la línea roja o azul se corta), poned un puente.
+
+El programa acepta los dos montajes de las prácticas: resistencia a +5 V y pulsador a GND (sin pulsar lee HIGH), o resistencia a GND y pulsador a +5 V (sin pulsar lee LOW, como en P02). Al arrancar lee el nivel de **reposo** de cada pulsador y lo escribe en el Monitor Serie (`Pulsadores (reposo): D5=HIGH D6=HIGH D7=HIGH`); una pulsación es el cambio al nivel contrario. **No pulséis nada mientras arranca el Supervisor.**
+
+**Prueba de los pulsadores:** escribid **B** en el Monitor Serie del Supervisor y, durante 15 s, pulsad cada botón. Cada pulsación debe dar dos líneas, por ejemplo `D5 START  -> LOW   PULSADO` y `D5 START  -> HIGH  suelto`. Durante la prueba los pulsadores no actúan. Si un botón no da ninguna línea:
+- tocad con el cable de ese pin (D5, D6 o D7) un pin **GND** del Arduino durante la prueba: si sale `PULSADO`, el Arduino está bien y el fallo está en la protoboard: la columna, el pulsador o el raíl GND;
+- comprobad que el raíl GND de los pulsadores está unido al GND del Supervisor (apartado 1);
+- si al arrancar ese pin ya salía en LOW sin pulsar, el pulsador está siempre cerrado: usad las patas en diagonal o giradlo 90°.
 
 El Arduino UNO R3 también tiene **SDA y SCL** en la fila de arriba, junto a AREF. Son los mismos pines que A4 y A5, así que podéis usar cualquiera de los dos, como en vuestra foto.
 
@@ -115,7 +130,13 @@ Si algún día usáis un sensor FC-51 conectado directamente al Arduino: VCC a 5
 ## 6. Cinta, red y USB
 
 1. Con el robot **apagado**, conectad el cable de la cinta (el del **lado del motor**) al borne **CONVEYOR** del Ned2. Poned un **tope al final de la cinta**.
-2. Conectad el **cable Ethernet** entre el PC y el Ned2. **Sí hace falta**: el programa `robot_ned2_io.py` se ejecuta en el PC y mueve el robot por red (IP `169.254.200.200`), igual que en la práctica 4. También vale la Wi-Fi del robot (IP `10.10.10.10`, cambiadla en `config.py`).
+2. **Red (LAN de la mesa).** El robot necesita Internet para hablar (`say` usa Google TTS), así que el Ned2 y el PC van a la **misma LAN de la mesa** en vez de ir unidos por un cable directo:
+   - **Una sola vez, con el cable directo de antes:** abrid Niryo Studio, entrad en los ajustes del robot (*Robot Connection* / red) y **activad DHCP** en la conexión Ethernet. Guardad. Si no, el robot sigue con la IP fija `169.254.200.200`, que no tiene salida a Internet.
+   - Conectad el cable Ethernet del Ned2 a una **toma de red de la mesa** y el PC a la misma red (por cable o por la Wi-Fi de esa red). Reiniciad el robot.
+   - La IP la da el router y **puede cambiar**. No hace falta tocar nada: `config.py` tiene `NED2_IP = "auto"` y los programas buscan el robot solos. Para comprobarlo, y para probar la voz: `python buscar_ned2.py`. Debe decir `Ned2 en 192.168.x.y` y el robot dice "Hello. I am connected to the internet".
+   - Si en la red hay robots de otros grupos, `buscar_ned2.py` pregunta cuál es el vuestro: miradlo en Niryo Studio (*Connect robot* > buscar), que muestra el nombre y la IP de cada robot. La IP elegida se guarda en `ultima_ip_ned2.txt`.
+   - Si queréis fijarla, poned la IP en `config.py` (`NED2_IP = "192.168.x.y"`) o usad `--ip 192.168.x.y` en cualquier programa.
+   - **Plan B** si la red de la mesa no deja comunicar el PC con el robot: volved al cable directo (`NED2_IP = "169.254.200.200"`) y conectad el **Wi-Fi del robot** a una red con Internet (por ejemplo, el móvil compartiendo datos) desde Niryo Studio. El PC sigue por el cable y el robot sale a Internet por el Wi-Fi.
 3. Conectad los **dos Arduino por USB** al PC. Les da corriente y permite cargar los programas y ver el Monitor Serie.
 
 ## 7. Comprobación por partes

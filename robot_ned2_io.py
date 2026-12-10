@@ -6,9 +6,10 @@
  Proyecto  : Celda robotizada OCEANIX S.A. "Inspección y empaque"
  Realizado por: Laura Alonso, Carlos Novo, Teo Losada y Álvaro Martínez
 
- Igual que IoTP04E04.py de la práctica 4: se ejecuta en el ORDENADOR conectado
- al Ned2 (cable Ethernet o Wi-Fi del robot, librería pyniryo) y recibe las
- órdenes del ARDUINO SUPERVISOR por cables (entradas digitales DI1-DI3).
+ Igual que IoTP04E04.py de la práctica 4: se ejecuta en el ORDENADOR, que
+ está en la misma LAN que el Ned2 (toma de red de la mesa, con Internet, para
+ que el robot pueda hablar), y usa la librería pyniryo (TCP, puerto 40001).
+ Recibe las órdenes del ARDUINO SUPERVISOR por cables (entradas DI1-DI3).
  Informa de su estado por las salidas DO1-DO2. En cada acción pone el anillo
  LED de un color y dice en inglés lo que va a hacer.
 
@@ -38,8 +39,9 @@
    DISPONIBLE -orden-> OCUPADO -fin-> DISPONIBLE
    OCUPADO -fallo-> ERROR -111-> OCUPADO (rearme)
 
- Uso:  python robot_ned2_io.py            (IP de config.py; el pallet empieza vacío)
-       python robot_ned2_io.py --ip 10.10.10.10
+ Uso:  python robot_ned2_io.py            (busca el robot en la red: config.NED2_IP = "auto";
+                                           el pallet empieza vacío)
+       python robot_ned2_io.py --ip 192.168.1.37   (IP que da Niryo Studio)
        python robot_ned2_io.py --hueco 2  (si se relanza con el pallet a medias:
                                            el Supervisor dice qué número poner)
 ==============================================================================
@@ -48,6 +50,7 @@ import argparse
 import time
 
 import config
+import red_ned2
 from robot_ned2 import RobotNed2Real
 
 # Estados externos (DO2 DO1)
@@ -97,10 +100,15 @@ class RobotCelda:
         self.d = driver
         self.log = log
         self.voz = voz
+        self.fallos_voz = 0
+        self.voz_pausada_hasta = 0.0
+        self.pallets_llenos = 0
         self.estado = INICIANDO
         self.hueco = 0
         self.fin_cinta = None
         self._ir = None
+        self._aviso_pallet = None
+        self.esperando_pallet = False      # True desde que se llena un pallet hasta el nuevo
 
     # ----------------------------------------------------------- entradas/salidas
     def informar(self, estado):
@@ -152,6 +160,39 @@ class RobotCelda:
             self._ir = hay
             self.d.robot.digital_write(PinID.DO3, PinState.HIGH if hay else PinState.LOW)
 
+    def atender_aviso_pallet(self):
+        """
+        ----------------------------------------------------------------------
+        Rutina   : atender_aviso_pallet
+        Propósito: El Supervisor pone D8 -> AI1 en 5 V cuando el operador
+                   coloca un pallet vacío (tecla C o pulsador PALLET, evento
+                   c). En el flanco de subida el robot lo anuncia por voz.
+                   La primera lectura solo guarda el nivel (no habla).
+        ----------------------------------------------------------------------
+        """
+        pin = getattr(config, "AVISO_PALLET_PIN_NED2", "")      # vale con un config.py sin esta línea
+        if not pin:
+            return
+        from pyniryo import PinState
+        try:
+            if pin.upper().startswith("AI"):                     # entrada analógica (0-5 V)
+                alto = float(self.d.robot.analog_read(pin)) > getattr(config, "AVISO_PALLET_UMBRAL_V", 2.5)
+            else:
+                alto = self.d.robot.digital_read(pin) == PinState.HIGH
+        except Exception:  # noqa: BLE001
+            return
+        if alto and self._aviso_pallet is False and self.estado != INICIANDO and self.esperando_pallet:
+            self.anunciar_pallet_nuevo()
+            self.luz(CIAN)
+        self._aviso_pallet = alto
+
+    def anunciar_pallet_nuevo(self):
+        """Rutina anunciar_pallet_nuevo: sale del estado 'esperando pallet' y lo dice por voz."""
+        self.esperando_pallet = False
+        self.log("[NED2] Pallet nuevo colocado")
+        self.luz(VERDE)
+        self.decir("New pallet placed. Resuming packing")
+
     def luz(self, color, parpadeo=False):
         """Rutina luz: color del anillo LED (sin parar el programa si falla)."""
         try:
@@ -167,19 +208,24 @@ class RobotCelda:
         ----------------------------------------------------------------------
         Rutina   : decir
         Propósito: El Ned2 dice la frase en inglés (say, idioma 0). say usa
-                   Google TTS: el ROBOT necesita Internet. Si falla una vez,
-                   se avisa y a partir de ahí la frase solo se escribe.
+                   Google TTS: el ROBOT necesita Internet (LAN de la mesa).
+                   Si falla 2 veces seguidas, se avisa y a partir de ahí la
+                   frase solo se escribe en la terminal.
         ----------------------------------------------------------------------
         """
         self.log('[NED2] "%s"' % frase)
-        if not self.voz:
+        if not self.voz or time.time() < self.voz_pausada_hasta:
             return
         try:
             self.d.robot.say(frase, 0)
+            self.fallos_voz = 0
         except Exception as exc:  # noqa: BLE001
-            self.voz = False
-            self.log("[NED2] Aviso: el robot no puede hablar (%s). Necesita Internet; "
-                     "las frases seguirán apareciendo aquí." % str(exc).splitlines()[-1][:80])
+            self.fallos_voz += 1
+            if self.fallos_voz >= 2:            # un corte de Internet: se calla 30 s y lo vuelve a intentar
+                self.fallos_voz = 0
+                self.voz_pausada_hasta = time.time() + 30
+                self.log("[NED2] Aviso: el robot no puede hablar (%s). Lo vuelvo a intentar en 30 s; "
+                         "mientras, las frases salen aquí." % str(exc).splitlines()[-1][:80])
 
     # ------------------------------------------------------------------ cinta
     def atender_cinta(self):
@@ -187,7 +233,11 @@ class RobotCelda:
         if self.fin_cinta is not None and time.time() >= self.fin_cinta:
             self.fin_cinta = None
             self.d.cinta(False)
-            self.decir("Please place an empty pallet")
+            if self.pallets_llenos >= getattr(config, "OBJETIVO_PALLETS", 2):
+                self.luz(VERDE)
+                self.decir("Mission complete. Two pallets packed")   # no se pide otro pallet
+            else:
+                self.decir("Please place an empty pallet")
 
     def _pallet(self):
         """Rutina _pallet: deja la pieza en el hueco libre; al 3º enciende la cinta."""
@@ -197,6 +247,8 @@ class RobotCelda:
         self.hueco += 1
         if self.hueco == len(HUECOS):
             self.hueco = 0
+            self.pallets_llenos += 1
+            self.esperando_pallet = True          # hasta que el operador ponga uno vacío (c)
             self.d.cinta(True)
             self.fin_cinta = time.time() + config.T_EVACUAR_PALLET
             self.luz(NARANJA)
@@ -224,6 +276,10 @@ class RobotCelda:
             self.decir("Ready")
             return
         nombre, color, frase, fases = ORDENES[orden]
+        if orden in (ORD_J, ORD_G) and self.esperando_pallet:
+            # El Supervisor solo da j/g con pallet (P0-P2): si llega una después de llenar
+            # el pallet, es que el operador ya ha colocado uno vacío (tecla C o PALLET).
+            self.anunciar_pallet_nuevo()
         self.log("[NED2] Orden %s" % nombre)
         self.luz(color)
         self.decir(frase)
@@ -252,13 +308,14 @@ class RobotCelda:
         ----------------------------------------------------------------------
         Rutina   : paso
         Propósito: Una vuelta del bucle (como loop() en Arduino):
-                   1) cinta y sensor IR   2) leer la orden
+                   1) cinta, sensor IR y aviso de pallet nuevo   2) leer la orden
                    3) si el estado la admite: OCUPADO, ejecutar, esperar 000,
                       DISPONIBLE (o ERROR si algo ha fallado)
         ----------------------------------------------------------------------
         """
         self.atender_cinta()
         self.copiar_sensor()
+        self.atender_aviso_pallet()               # antes de leer la orden: nunca se pierde el aviso
         orden = self.leer_orden()
         if orden == SIN_ORDEN:
             return
@@ -288,18 +345,30 @@ class RobotCelda:
 
 
 def main():
-    """Rutina main: conecta con el Ned2 y ejecuta el bucle; al salir deja 00."""
+    """Rutina main: busca el Ned2 en la red, conecta y ejecuta el bucle; al salir deja 00."""
     ap = argparse.ArgumentParser(description="Programa del Ned2 para la celda OCEANIX (órdenes por DI/DO)")
-    ap.add_argument("--ip", default=config.NED2_IP)
+    ap.add_argument("--ip", default=None, help='IP del robot (por defecto config.NED2_IP = "auto": la busca)')
     ap.add_argument("--sin-voz", action="store_true", help="no intentar hablar")
     ap.add_argument("--hueco", type=int, choices=(1, 2, 3), default=1,
                     help="siguiente hueco libre del pallet (1 = pallet vacío)")
+    ap.add_argument("--pallets", type=int, default=0,
+                    help="pallets ya completados si se relanza a mitad de producción")
     a = ap.parse_args()
-    driver = RobotNed2Real(a.ip)
-    print("Conectando con el Ned2 en %s ..." % a.ip)
+    try:
+        ip = red_ned2.obtener_ip(a.ip)
+    except RuntimeError as exc:
+        print("!! %s" % exc)
+        return
+    driver = RobotNed2Real(ip)
+    antiguos = [k for k, v in driver.pos.items() if "articulaciones" not in v]
+    if antiguos:
+        print("Aviso: %s solo tienen la pose antigua (pueden salir 'no alcanzables'). "
+              "Ejecutad: python ensenar_posiciones.py --convertir" % ", ".join(antiguos))
+    print("Conectando con el Ned2 en %s ..." % ip)
     driver.conectar()
     celda = RobotCelda(driver, voz=config.VOZ and not a.sin_voz)
     celda.hueco = a.hueco - 1
+    celda.pallets_llenos = a.pallets
     print("[NED2] Siguiente hueco del pallet: %s" % HUECOS[celda.hueco])
     try:
         celda.bucle()
